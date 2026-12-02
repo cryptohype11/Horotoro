@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: "Noto Serif Bengali", "Noto Sans Bengali", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  }
+
+  html,
+  body {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    background-color: #1c3a20;
+    color: #ffffff;
+    min-height: 100%;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font-family: inherit;
+  }
+
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus {
+    -webkit-text-fill-color: #ffffff;
+    -webkit-box-shadow: 0 0 0px 1000px rgba(20, 42, 24, 0.35) inset;
+    transition: background-color 5000s ease-in-out 0s;
+    caret-color: #ffffff;
+  }
+}
+
+/* Precision frosted-glass card matching the reference screenshots */
+.glass-card {
+  position: relative;
+  background: linear-gradient(
+    168deg,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.09) 34%,
+    rgba(20, 38, 22, 0.24) 70%,
+    rgba(14, 34, 16, 0.38) 100%
+  );
+  backdrop-filter: blur(22px) saturate(135%);
+  -webkit-backdrop-filter: blur(22px) saturate(135%);
+  border: 1.8px solid rgba(255, 255, 255, 0.74);
+  box-shadow:
+    0 24px 60px -12px rgba(6, 20, 10, 0.44),
+    0 0 1px 0 rgba(255, 255, 255, 0.6),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.56),
+    inset 0 -1px 2px rgba(255, 255, 255, 0.16);
+}
+
+/* Higher-opacity frosted glass for readable dialog modals */
+.glass-modal {
+  background: linear-gradient(
+    168deg,
+    rgba(26, 52, 32, 0.86) 0%,
+    rgba(14, 32, 18, 0.94) 100%
+  );
+  backdrop-filter: blur(28px) saturate(145%);
+  -webkit-backdrop-filter: blur(28px) saturate(145%);
+  border: 1.5px solid rgba(255, 255, 255, 0.42);
+  box-shadow:
+    0 32px 72px -12px rgba(0, 0, 0, 0.58),
+    inset 0 1px 1px rgba(255, 255, 255, 0.32);
+}
+
+/* Iconic lime-yellow to emerald-teal horizontal gradient CTA */
+.btn-emerald-gradient {
+  background: linear-gradient(90deg, #c9dc0c 0%, #55ca3a 52%, #07b47c 100%);
+  box-shadow:
+    0 10px 26px -6px rgba(14, 164, 86, 0.45),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.35);
+  transition:
+    transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-emerald-gradient:hover:not(:disabled) {
+  filter: brightness(1.05);
+  box-shadow:
+    0 14px 30px -6px rgba(20, 186, 98, 0.54),
+    inset 0 1px 1px rgba(255, 255, 255, 0.42);
+}
+
+.btn-emerald-gradient:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-emerald-gradient {
+    transition: none;
+  }
+}

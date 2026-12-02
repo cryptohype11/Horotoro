@@ -1,0 +1,6 @@
+{
+  "name": "সবুজ প্রান্তর — অ্যাকাউন্ট পোর্টাল",
+  "description": "আধুনিক গ্লাসমরফিক বাংলা লগইন ও নিবন্ধন পোর্টাল",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
