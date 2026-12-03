@@ -130,7 +130,9 @@ function isLegacySolarBill(bill: BillRecord): boolean {
   const matchesBonusOrShare =
     bill.title.includes('ভাগ্যের চাকা') ||
     bill.subtitle.includes('ভাগ্যের চাকা') ||
-    bill.title.includes('ভাগাভাগি');
+    bill.title.includes('ভাগাভাগি') ||
+    bill.title.includes('পয়েন্ট') ||
+    bill.subtitle.includes('পয়েন্ট');
   return !matchesEvergreenPlan && !matchesBonusOrShare;
 }
 
@@ -411,7 +413,12 @@ export function EcoVoltDashboard({
   const containerProfitTotal = useMemo(
     () =>
       dividendHistory
-        .filter((bill) => !bill.subtitle.includes('ভাগ্যের চাকা') && !bill.title.includes('ভাগাভাগি'))
+        .filter(
+          (bill) =>
+            !bill.subtitle.includes('ভাগ্যের চাকা') &&
+            !bill.title.includes('ভাগাভাগি') &&
+            !bill.title.includes('পয়েন্ট')
+        )
         .reduce((sum, bill) => sum + bill.amount, 0),
     [dividendHistory]
   );
@@ -419,7 +426,12 @@ export function EcoVoltDashboard({
   const sharedProfitTotal = useMemo(
     () =>
       dividendHistory
-        .filter((bill) => bill.subtitle.includes('ভাগ্যের চাকা') || bill.title.includes('ভাগাভাগি'))
+        .filter(
+          (bill) =>
+            bill.subtitle.includes('ভাগ্যের চাকা') ||
+            bill.title.includes('ভাগাভাগি') ||
+            bill.title.includes('পয়েন্ট')
+        )
         .reduce((sum, bill) => sum + bill.amount, 0),
     [dividendHistory]
   );
@@ -581,12 +593,12 @@ export function EcoVoltDashboard({
     setMyBillTab('withdrawals');
   };
 
-  const handleCreditBonus = (amount: number, title: string) => {
+  const handleCreditBonus = (amount: number, title: string, subtitle = 'ভাগ্যের চাকা পুরস্কার') => {
     const bill: BillRecord = {
       id: `bill_${Date.now()}`,
       type: 'dividend',
       title,
-      subtitle: 'ভাগ্যের চাকা পুরস্কার',
+      subtitle,
       amount,
       createdAt: new Date().toISOString(),
     };

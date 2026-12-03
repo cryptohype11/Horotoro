@@ -1,11 +1,11 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   Award,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Copy,
   Download,
   Eye,
   EyeOff,
@@ -23,7 +23,8 @@ import {
 } from 'lucide-react';
 import { UserAccount } from '../../types/auth';
 import { UserPortfolio } from '../../types/dashboard';
-import { formatTaka } from '../../data/containerData';
+import { formatCompactTaka, formatTaka } from '../../data/containerData';
+import { MyTeamView, TEAM_DATA } from './MyTeamView';
 
 export interface BankCardInfo {
   provider: string;
@@ -37,9 +38,11 @@ interface ProfileExtras {
   points: number;
   bankCard: BankCardInfo | null;
   spinsUsedToday: number;
+  tier1SpinsUsed: number;
 }
 
 export type ProfileSheet =
+  | 'points'
   | 'wheel'
   | 'commission'
   | 'friends'
@@ -58,7 +61,7 @@ interface UserProfileViewProps {
   onOpenWithdraw: () => void;
   onOpenBills: () => void;
   onOpenShare: () => void;
-  onCreditBonus: (amount: number, title: string) => void;
+  onCreditBonus: (amount: number, title: string, subtitle?: string) => void;
   onUpdateWithdrawalPassword: (newWithdrawalPassword: string) => void;
   onSubPageChange?: (isOpen: boolean) => void;
   onLogout: () => void;
@@ -90,7 +93,7 @@ export function loadProfileExtras(userId: string): ProfileExtras {
       if (!resetDone) {
         localStorage.setItem(getBankResetFlagKey(userId), 'done');
       }
-      return { points: 280, bankCard: null, spinsUsedToday: 0 };
+      return { points: 280, bankCard: null, spinsUsedToday: 0, tier1SpinsUsed: 0 };
     }
 
     const parsed = JSON.parse(raw) as Partial<ProfileExtras>;
@@ -104,6 +107,7 @@ export function loadProfileExtras(userId: string): ProfileExtras {
           points: typeof parsed.points === 'number' ? parsed.points : 280,
           bankCard: null,
           spinsUsedToday: typeof parsed.spinsUsedToday === 'number' ? parsed.spinsUsedToday : 0,
+          tier1SpinsUsed: typeof parsed.tier1SpinsUsed === 'number' ? parsed.tier1SpinsUsed : 0,
         })
       );
       localStorage.setItem(getBankResetFlagKey(userId), 'done');
@@ -113,9 +117,10 @@ export function loadProfileExtras(userId: string): ProfileExtras {
       points: typeof parsed.points === 'number' ? parsed.points : 280,
       bankCard,
       spinsUsedToday: typeof parsed.spinsUsedToday === 'number' ? parsed.spinsUsedToday : 0,
+      tier1SpinsUsed: typeof parsed.tier1SpinsUsed === 'number' ? parsed.tier1SpinsUsed : 0,
     };
   } catch {
-    return { points: 280, bankCard: null, spinsUsedToday: 0 };
+    return { points: 280, bankCard: null, spinsUsedToday: 0, tier1SpinsUsed: 0 };
   }
 }
 
@@ -272,6 +277,16 @@ export function UserProfileView({
   }, [activeSheet, onSubPageChange]);
 
   useEffect(() => {
+    if (activeSheet !== 'points') return;
+    window.scrollTo(0, 0);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveSheet(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeSheet]);
+
+  useEffect(() => {
     return () => {
       onSubPageChange?.(false);
     };
@@ -282,9 +297,12 @@ export function UserProfileView({
   const [isSpinning, setIsSpinning] = useState(false);
   const [spinResult, setSpinResult] = useState<string | null>(null);
 
-  // Friends tier state
-  const [friendTier, setFriendTier] = useState<'tier1' | 'tier2' | 'tier3'>('tier1');
-  const [inviteCopied, setInviteCopied] = useState(false);
+  // Points converter state
+  const [pointsInput, setPointsInput] = useState('');
+  const [pointsFeedback, setPointsFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
 
   // Bank bind form state
   const [bankProvider, setBankProvider] = useState(extras.bankCard?.provider ?? '');
@@ -347,10 +365,19 @@ export function UserProfileView({
   const vipLevel = activeUnits >= 4 ? 'V2' : activeUnits >= 1 ? 'V1' : 'V0';
   const levelShort = activeUnits >= 4 ? 'Lv2' : activeUnits >= 1 ? 'Lv1' : 'Lv0';
 
+  const earnedWheelSpins = useMemo(
+    () => TEAM_DATA.members.filter((m) => m.lv === 1 && m.active && m.amount > 0).length,
+    []
+  );
+  const usedWheelSpins = extras.tier1SpinsUsed ?? 0;
+  const remainingWheelSpins = Math.max(0, earnedWheelSpins - usedWheelSpins);
+
   const handleSpinWheel = () => {
     if (isSpinning) return;
-    if (extras.points < 50 && extras.spinsUsedToday > 0) {
-      setSpinResult('আরও স্পিন করতে কমপক্ষে ৫০ পয়েন্ট প্রয়োজন।');
+    if (remainingWheelSpins <= 0) {
+      setSpinResult(
+        'ভাগ্যের চাকা ঘুরাতে প্রথম লেভেলের (প্রথম অধিনস্তর) কোনো সদস্যের প্যাকেজ ক্রয় থাকতে হবে।'
+      );
       return;
     }
 
@@ -363,14 +390,13 @@ export function UserProfileView({
     const nextRotation = wheelRotation + 1440 + targetOffset - (wheelRotation % 360);
     setWheelRotation(nextRotation);
 
-    const costPoints = extras.spinsUsedToday === 0 ? 0 : 50;
-
     window.setTimeout(() => {
       const won = WHEEL_PRIZES[prizeIdx];
       setExtras((prev) => ({
         ...prev,
-        points: prev.points - costPoints + won.points,
+        points: prev.points + won.points,
         spinsUsedToday: prev.spinsUsedToday + 1,
+        tier1SpinsUsed: (prev.tier1SpinsUsed ?? 0) + 1,
       }));
       if (won.amount > 0) {
         onCreditBonus(won.amount, `ভাগ্যের চাকা বোনাস (${won.label})`);
@@ -451,6 +477,58 @@ export function UserProfileView({
     });
     setWalletMenuOpen(false);
     setBankError('');
+  };
+
+  const normalizePointDigits = (raw: string) => {
+    const bnToEn: Record<string, string> = {
+      '০': '0',
+      '১': '1',
+      '২': '2',
+      '৩': '3',
+      '৪': '4',
+      '৫': '5',
+      '৬': '6',
+      '৭': '7',
+      '৮': '8',
+      '৯': '9',
+    };
+    return raw
+      .replace(/[০-৯]/g, (d) => bnToEn[d] ?? d)
+      .replace(/\D/g, '');
+  };
+
+  const parsedPointsToConvert = Number(pointsInput || '0');
+  const convertedTakaAmount = Number(((parsedPointsToConvert / 1000) * 100).toFixed(2));
+
+  const handleConvertPoints = (e: FormEvent) => {
+    e.preventDefault();
+    if (!Number.isFinite(parsedPointsToConvert) || parsedPointsToConvert <= 0) {
+      setPointsFeedback({ type: 'err', text: 'কনভার্ট করার জন্য সঠিক পয়েন্ট সংখ্যা লিখুন।' });
+      return;
+    }
+    if (parsedPointsToConvert < 1000) {
+      setPointsFeedback({ type: 'err', text: 'কমপক্ষে ১,০০০ পয়েন্ট ছাড়া কনভার্ট হবে না।' });
+      return;
+    }
+    if (parsedPointsToConvert > extras.points) {
+      setPointsFeedback({ type: 'err', text: 'আপনার অ্যাকাউন্টে পর্যাপ্ত পয়েন্ট নেই।' });
+      return;
+    }
+
+    setExtras((prev) => ({
+      ...prev,
+      points: prev.points - parsedPointsToConvert,
+    }));
+    onCreditBonus(
+      convertedTakaAmount,
+      `পয়েন্ট কনভার্ট (${parsedPointsToConvert} পয়েন্ট)`,
+      'পয়েন্ট থেকে টাকায় রূপান্তর'
+    );
+    setPointsInput('');
+    setPointsFeedback({
+      type: 'ok',
+      text: `${parsedPointsToConvert} পয়েন্ট থেকে ${formatCompactTaka(convertedTakaAmount)} আপনার ব্যালেন্সে যোগ হয়েছে।`,
+    });
   };
 
   const handleUpdateSecurity = (e: FormEvent) => {
@@ -565,10 +643,19 @@ export function UserProfileView({
               </div>
             </div>
 
-            {/* Matte Warm-Lime Points Indicator (Right-aligned like screenshot, zero shiny border) */}
-            <div className="shrink-0 rounded-full bg-[#e4b938] px-3.5 py-1.5 text-[13px] font-bold text-[#1a2e16] tabular-nums">
-              পয়েন্ট: {extras.points}
-            </div>
+            {/* Clickable Warm-Gold Points Pill (Same style & colors as Profile Balance Pill) */}
+            <button
+              type="button"
+              onClick={() => {
+                setPointsInput('');
+                setPointsFeedback(null);
+                setActiveSheet('points');
+              }}
+              className="flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[#e8d15c] px-3.5 py-1.5 text-[13px] leading-normal text-[#15301d] whitespace-nowrap transition-colors hover:bg-[#dec54b] active:scale-[0.98]"
+            >
+              <span className="font-semibold">পয়েন্ট:</span>
+              <span className="font-bold tabular-nums">{extras.points}</span>
+            </button>
           </div>
         </div>
 
@@ -618,9 +705,6 @@ export function UserProfileView({
               <h2 className="mt-0.5 text-[20px] font-bold leading-snug tracking-tight text-[#123320]">
                 ভাগ্যের চাকা
               </h2>
-              <p className="mt-0.5 text-[12px] text-[#4c6958]">
-                স্পিন করে বোনাস পয়েন্ট ও ব্যালেন্স জিতুন
-              </p>
               <button
                 type="button"
                 onClick={() => {
@@ -686,6 +770,142 @@ export function UserProfileView({
     );
   }
 
+  if (activeSheet === 'friends') {
+    return <MyTeamView account={account} onClose={() => setActiveSheet(null)} />;
+  }
+
+  if (activeSheet === 'points') {
+    return (
+      <div className="min-h-screen w-full bg-[#f3f8f4] text-[#10291a]">
+        <div className="mx-auto w-full max-w-2xl pb-8 sm:pt-4">
+          <div className="overflow-hidden bg-white sm:rounded-[22px]">
+            {/* Top Matte Emerald Header (Identical to Profile) */}
+            <div className="bg-[#158f58] px-4 pb-11 pt-3 text-white sm:px-6">
+              <div className="relative flex h-[44px] items-center justify-center">
+                <button
+                  type="button"
+                  onClick={() => setActiveSheet(null)}
+                  aria-label="পিছনে যান"
+                  className="absolute left-0 flex h-[40px] w-[40px] cursor-pointer items-center justify-center rounded-full text-white transition-colors hover:bg-white/10"
+                >
+                  <ChevronLeft className="h-6 w-6" strokeWidth={2} />
+                </button>
+                <h1 className="text-[17px] font-bold text-white">পয়েন্ট কনভার্ট</h1>
+              </div>
+
+              <div className="mt-3 flex items-center justify-between gap-3 px-1">
+                <div>
+                  <p className="text-[12.5px] font-medium text-white/80">রূপান্তর হার</p>
+                  <p className="mt-0.5 text-[17px] font-bold text-white">
+                    ১,০০০ পয়েন্ট = ১০০ টাকা
+                  </p>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1 rounded-full bg-[#e8d15c] px-3.5 py-1.5 text-[13px] leading-normal text-[#15301d] whitespace-nowrap">
+                  <span className="font-semibold">পয়েন্ট:</span>
+                  <span className="font-bold tabular-nums">{extras.points}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Overlapping Matte Forest Strip (Identical to Profile) */}
+            <div className="relative z-10 -mt-6 px-4 sm:px-6">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-t-[18px] bg-[#163826] px-4 py-3 text-white">
+                <div className="flex items-center gap-2 whitespace-nowrap">
+                  <Gem className="h-4 w-4 shrink-0 text-[#c7e055]" strokeWidth={1.9} />
+                  <span className="text-[13.5px] font-medium leading-normal text-white/95">
+                    মোট পয়েন্ট: <strong className="font-bold text-[#d7ee6e] tabular-nums">{extras.points}</strong>
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 rounded-full bg-[#e8d15c] px-3.5 py-1.5 text-[13px] leading-normal text-[#15301d] whitespace-nowrap">
+                  <span className="font-semibold">একাউন্ট ব্যালেন্স:</span>
+                  <span className="font-bold tabular-nums">{formatTaka(portfolio.balance)}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Clean White Converter Body */}
+            <form onSubmit={handleConvertPoints} className="space-y-4 bg-white px-4 pb-6 pt-5 sm:px-6">
+              {/* Top Box: Enter Points */}
+              <div className="rounded-[18px] bg-[#f4f8f5] p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="convert-points-input"
+                    className="text-[13.5px] font-semibold text-[#1b3424]"
+                  >
+                    পয়েন্ট বসান
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPointsInput(extras.points > 0 ? String(extras.points) : '');
+                      if (pointsFeedback) setPointsFeedback(null);
+                    }}
+                    className="cursor-pointer rounded-full bg-[#e8d15c] px-3 py-1 text-[12px] font-bold text-[#15301d] transition-colors hover:bg-[#dec54b]"
+                  >
+                    সব পয়েন্ট
+                  </button>
+                </div>
+
+                <div className="mt-2 flex items-center gap-2">
+                  <input
+                    id="convert-points-input"
+                    type="text"
+                    inputMode="numeric"
+                    value={pointsInput}
+                    onChange={(e) => {
+                      setPointsInput(normalizePointDigits(e.target.value));
+                      if (pointsFeedback) setPointsFeedback(null);
+                    }}
+                    placeholder="যেমন: 1000"
+                    className="w-full bg-transparent text-[25px] font-bold tabular-nums text-[#10291a] placeholder:text-[18px] placeholder:font-normal placeholder:text-[#8ea597] focus:outline-none"
+                  />
+                  <span className="shrink-0 text-[14px] font-semibold text-[#14945a]">পয়েন্ট</span>
+                </div>
+              </div>
+
+              {/* Conversion Arrow Indicator */}
+              <div className="flex justify-center">
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#163826] text-[#d7ee6e]">
+                  <ArrowDown className="h-4.5 w-4.5" strokeWidth={2.2} />
+                </span>
+              </div>
+
+              {/* Bottom Box: Converted Taka Preview */}
+              <div className="rounded-[18px] bg-[#eaf5ec] p-4">
+                <p className="text-[13.5px] font-semibold text-[#13824f]">টাকায় কনভার্ট (৳)</p>
+                <p className="mt-1.5 text-[28px] font-bold tabular-nums text-[#10291a]">
+                  {formatCompactTaka(convertedTakaAmount)}
+                </p>
+                <p className="mt-1 text-[12px] text-[#4c6958]">
+                  সর্বনিম্ন ১,০০০ পয়েন্ট (১০০৳) হলে টাকায় কনভার্ট করে ব্যালেন্সে যোগ করা যাবে।
+                </p>
+              </div>
+
+              {pointsFeedback && (
+                <p
+                  className={`text-xs font-semibold ${
+                    pointsFeedback.type === 'ok' ? 'text-[#15945b]' : 'text-rose-600'
+                  }`}
+                >
+                  {pointsFeedback.text}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                className="h-[46px] w-full cursor-pointer rounded-full bg-[#15945b] text-[15.5px] font-bold text-white transition-colors hover:bg-[#117e4d] active:scale-[0.985]"
+              >
+                টাকায় কনভার্ট করুন
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <>
       {/* PAGE 1: Wheel of Fortune */}
@@ -693,11 +913,30 @@ export function UserProfileView({
         open={activeSheet === 'wheel'}
         onClose={() => setActiveSheet(null)}
         title="ভাগ্যের চাকা"
-        subtitle={`বর্তমান পয়েন্ট: ${extras.points} · ${
-          extras.spinsUsedToday === 0 ? 'প্রথম স্পিন ফ্রি' : 'প্রতি স্পিন ৫০ পয়েন্ট'
-        }`}
+        subtitle="শুধুমাত্র আপনার প্রথম অধিনস্তর (১ম লেভেল) সদস্যদের প্যাকেজ ক্রয় থেকে স্পিন গণনা হবে"
       >
         <div className="flex flex-col items-center py-2 text-center">
+          <div className="mb-4 grid w-full grid-cols-3 gap-2 rounded-2xl bg-[#f3f9f5] px-3 py-3 text-center">
+            <div>
+              <p className="text-[11.5px] text-[#5d7767]">১ম লেভেল ক্রেতা</p>
+              <p className="mt-0.5 text-[16px] font-bold tabular-nums text-[#10291a]">
+                {earnedWheelSpins} জন
+              </p>
+            </div>
+            <div className="border-x border-[#e2ede5]">
+              <p className="text-[11.5px] text-[#5d7767]">ব্যবহৃত স্পিন</p>
+              <p className="mt-0.5 text-[16px] font-bold tabular-nums text-[#10291a]">
+                {usedWheelSpins} টি
+              </p>
+            </div>
+            <div>
+              <p className="text-[11.5px] text-[#5d7767]">বাকি স্পিন</p>
+              <p className="mt-0.5 text-[16px] font-bold tabular-nums text-[#128953]">
+                {remainingWheelSpins} টি
+              </p>
+            </div>
+          </div>
+
           <div className="mb-1 h-0 w-0 border-x-[8px] border-t-[13px] border-x-transparent border-t-[#143a25]" />
           <MatteWheelGraphic rotation={wheelRotation} size={210} />
 
@@ -707,14 +946,31 @@ export function UserProfileView({
             </p>
           )}
 
+          {remainingWheelSpins <= 0 && !spinResult && (
+            <p className="mt-4 rounded-xl bg-[#faf7eb] px-4 py-2 text-xs font-medium text-[#7c5f12]">
+              প্রথম লেভেলের কোনো সদস্য প্যাকেজ ক্রয় করলে তবেই আপলাইন হিসেবে ভাগ্যের চাকা ঘুরাতে
+              পারবেন।
+            </p>
+          )}
+
           <button
             type="button"
             disabled={isSpinning}
             onClick={handleSpinWheel}
-            className="mt-5 flex h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#15945b] text-[15.5px] font-bold text-white transition-colors hover:bg-[#117e4d] disabled:opacity-65"
+            className={`mt-5 flex h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full text-[15.5px] font-bold transition-colors disabled:opacity-65 ${
+              remainingWheelSpins > 0
+                ? 'bg-[#15945b] text-white hover:bg-[#117e4d]'
+                : 'bg-[#e8f1eb] text-[#6d8776] hover:bg-[#dfece3]'
+            }`}
           >
             <Sparkles className="h-4.5 w-4.5" />
-            <span>{isSpinning ? 'চাকা ঘুরছে...' : 'এখনই স্পিন করুন'}</span>
+            <span>
+              {isSpinning
+                ? 'চাকা ঘুরছে...'
+                : remainingWheelSpins > 0
+                  ? `এখনই স্পিন করুন (${remainingWheelSpins} টি বাকি)`
+                  : '১ম লেভেলে প্যাকেজ ক্রয় প্রয়োজন'}
+            </span>
           </button>
         </div>
       </CleanSheet>
@@ -757,153 +1013,6 @@ export function UserProfileView({
             <span>আমন্ত্রণ লিংক শেয়ার করুন</span>
           </button>
         </div>
-      </CleanSheet>
-
-      {/* PAGE 3: My Friends (Original Matte 3-Tier Tabbed Team Layout) */}
-      <CleanSheet
-        open={activeSheet === 'friends'}
-        onClose={() => setActiveSheet(null)}
-        title="আমার বন্ধু"
-      >
-        {(() => {
-          const inviteCode = `EG-${account.username
-            .slice(0, 4)
-            .toUpperCase()
-            .replace(/[^A-Z0-9]/g, 'X')}2026`;
-          const tierConfig = {
-            tier1: { label: '১ম স্তর', rate: '৮%' },
-            tier2: { label: '২য় স্তর', rate: '৩%' },
-            tier3: { label: '৩য় স্তর', rate: '১%' },
-          } as const;
-          const activeTier = tierConfig[friendTier];
-
-          const handleCopyCode = async () => {
-            try {
-              await navigator.clipboard.writeText(inviteCode);
-            } catch {
-              // Ignore clipboard fallback
-            }
-            setInviteCopied(true);
-            window.setTimeout(() => setInviteCopied(false), 1800);
-          };
-
-          return (
-            <div className="space-y-5">
-              {/* Matte Deep-Green Team Summary & Referral Code Strip */}
-              <div className="rounded-[16px] bg-[#14422a] p-4.5 text-white">
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <p className="text-[12px] text-white/75">মোট টিম সদস্য</p>
-                    <p className="mt-1 text-[21px] font-bold tabular-nums text-white">০ জন</p>
-                  </div>
-                  <div>
-                    <p className="text-[12px] text-white/75">মোট টিম ক্রয়</p>
-                    <p className="mt-1 text-[21px] font-bold tabular-nums text-[#cbe9d6]">
-                      {formatTaka(0)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-3.5 flex items-center justify-between gap-3 border-t border-white/15 pt-3">
-                  <div className="min-w-0">
-                    <span className="text-[12px] text-white/75">রেফারেল কোড: </span>
-                    <span className="font-mono text-[14px] font-bold tracking-wider text-white">
-                      {inviteCode}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleCopyCode}
-                    className="inline-flex h-[32px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-white/15 px-3 text-[12px] font-semibold text-white transition-colors hover:bg-white/25"
-                  >
-                    {inviteCopied ? (
-                      <>
-                        <Check className="h-3.5 w-3.5" />
-                        <span>কপি হয়েছে</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        <span>কপি</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {/* Clean 3-Tier Underline Switcher */}
-              <div>
-                <div className="grid grid-cols-3 border-b border-[#e8f0eb]">
-                  {(['tier1', 'tier2', 'tier3'] as const).map((key) => {
-                    const isActive = friendTier === key;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setFriendTier(key)}
-                        className={`relative flex h-[44px] cursor-pointer items-center justify-center text-[14px] font-bold transition-colors whitespace-nowrap ${
-                          isActive
-                            ? 'text-[#15945b]'
-                            : 'text-[#5b7565] hover:text-[#10291a]'
-                        }`}
-                      >
-                        <span>{tierConfig[key].label}</span>
-                        {isActive && (
-                          <span className="absolute bottom-0 h-[2.5px] w-14 rounded-full bg-[#15945b]" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Selected Tier Metrics */}
-                <div className="mt-4 grid grid-cols-3 gap-2 rounded-[14px] bg-[#f5faf7] px-3 py-3.5 text-center">
-                  <div>
-                    <p className="text-[11.5px] text-[#5d7767]">সদস্য</p>
-                    <p className="mt-0.5 text-[15px] font-bold tabular-nums text-[#10291a]">০ জন</p>
-                  </div>
-                  <div>
-                    <p className="text-[11.5px] text-[#5d7767]">মোট ক্রয়</p>
-                    <p className="mt-0.5 text-[15px] font-bold tabular-nums text-[#10291a]">৳ 0</p>
-                  </div>
-                  <div>
-                    <p className="text-[11.5px] text-[#5d7767]">ভাগাভাগি হার</p>
-                    <p className="mt-0.5 text-[15px] font-bold tabular-nums text-[#0d7a47]">
-                      {activeTier.rate}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Selected Tier Member List */}
-                <div className="py-7 text-center">
-                  <Users
-                    className="mx-auto h-7 w-7 text-[#8aa595]"
-                    strokeWidth={1.7}
-                    aria-hidden="true"
-                  />
-                  <p className="mt-2 text-[14px] font-semibold text-[#183724]">
-                    {activeTier.label}-এ এখনো কোনো বন্ধু যুক্ত হয়নি
-                  </p>
-                  <p className="mt-1 text-[12.5px] text-[#5b7565]">
-                    লিংক শেয়ার করে বন্ধুকে যুক্ত করলে এই স্তরের তালিকা এখানে দেখাবে।
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveSheet(null);
-                  onOpenShare();
-                }}
-                className="flex h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#15945b] text-[14.5px] font-bold text-white transition-colors hover:bg-[#117e4d]"
-              >
-                <Share2 className="h-4 w-4" />
-                <span>বন্ধু আমন্ত্রণ জানান</span>
-              </button>
-            </div>
-          );
-        })()}
       </CleanSheet>
 
       {/* SHEET 4: Clean Row-Based Bank Card Binding (Locked Permanently Once Saved) */}
@@ -1142,7 +1251,7 @@ export function UserProfileView({
 
           <div className="overflow-hidden rounded-[14px] bg-[#f4f8f5]">
             <img
-              src="/assets/aistudio/images__3__23334a68.jpeg"
+              src="./assets/aistudio/images__3__23334a68.jpeg"
               alt="চট্টগ্রাম বন্দর ও এভারগ্রিন কন্টেইনার টার্মিনাল"
               decoding="async"
               referrerPolicy="no-referrer"
@@ -1173,7 +1282,7 @@ export function UserProfileView({
 
           <div className="overflow-hidden rounded-[14px] bg-[#f4f8f5]">
             <img
-              src="/assets/aistudio/images__5__15b4cb5d.jpeg"
+              src="./assets/aistudio/images__5__15b4cb5d.jpeg"
               alt="এভারগ্রিন কন্টেইনার ইয়ার্ড ও স্ট্যাকিং"
               decoding="async"
               referrerPolicy="no-referrer"

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-const BACKDROP_IMAGE_SRC = '/src/assets/images/golden_emerald_hills_backdrop_1795994615598.jpg';
+const BACKDROP_IMAGE_SRC = './src/assets/images/golden_emerald_hills_backdrop_1795994615598.jpg';
 
 export function EmeraldHillsBackdrop() {
   const [loaded, setLoaded] = useState(false);

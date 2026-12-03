@@ -1,24 +1,24 @@
 import { AnnouncementItem, ContainerPlan } from '../types/dashboard';
 
 export const EVERGREEN_CONTAINER_IMAGE =
-  '/assets/aistudio/Evergreen-Star-Cool-and-Sekstant2-1024x774_a05db7e5.jpg';
+  './assets/aistudio/Evergreen-Star-Cool-and-Sekstant2-1024x774_a05db7e5.jpg';
 
 export const HERO_SLIDES = [
   {
     id: 'slide-1',
-    image: '/assets/aistudio/images__5__15b4cb5d.jpeg',
+    image: './assets/aistudio/images__5__15b4cb5d.jpeg',
     position: 'center 52%',
     caption: 'এভারগ্রিন কন্টেইনার টার্মিনাল ও স্ট্যাকিং ইয়ার্ড',
   },
   {
     id: 'slide-2',
-    image: '/assets/aistudio/images__3__23334a68.jpeg',
+    image: './assets/aistudio/images__3__23334a68.jpeg',
     position: 'center 58%',
     caption: 'চট্টগ্রাম ও মোংলা বন্দর কন্টেইনার পরিবহন সেবা',
   },
   {
     id: 'slide-3',
-    image: '/assets/aistudio/images__4__865d39dc.jpeg',
+    image: './assets/aistudio/images__4__865d39dc.jpeg',
     position: 'center 52%',
     caption: 'আন্তর্জাতিক কোল্ড-চেইন ও রিফার কার্গো ফ্লিট',
   },
@@ -70,7 +70,7 @@ export const CONTAINER_PLANS: ContainerPlan[] = [
     code: 'EMCU-40FT',
     titleBn: 'এভারগ্রিন হাই-ভলিউম কার্গো',
     subtitle: 'বৃহৎ আন্তর্জাতিক কার্গো',
-    image: '/assets/aistudio/images__5__15b4cb5d.jpeg',
+    image: './assets/aistudio/images__5__15b4cb5d.jpeg',
     imagePosition: 'center 52%',
     unitPrice: 1500,
     dailyDividend: 125,
@@ -83,7 +83,7 @@ export const CONTAINER_PLANS: ContainerPlan[] = [
     code: 'STAR-COOL-40HC',
     titleBn: 'স্টার-কুল রিফার কন্টেইনার',
     subtitle: 'তাপমাত্রা-নিয়ন্ত্রিত রিফার',
-    image: '/assets/aistudio/images__3__23334a68.jpeg',
+    image: './assets/aistudio/images__3__23334a68.jpeg',
     imagePosition: 'center 58%',
     unitPrice: 3200,
     dailyDividend: 280,
@@ -96,7 +96,7 @@ export const CONTAINER_PLANS: ContainerPlan[] = [
     code: 'EVER-REEFER-45',
     titleBn: 'গ্লোবাল কোল্ড-চেইন ইউনিট',
     subtitle: 'প্রিমিয়াম সামুদ্রিক ফ্লিট',
-    image: '/assets/aistudio/images__4__865d39dc.jpeg',
+    image: './assets/aistudio/images__4__865d39dc.jpeg',
     imagePosition: 'center 52%',
     unitPrice: 6500,
     dailyDividend: 600,

@@ -374,8 +374,8 @@ export function WithdrawModal({
     if (!boundBankCard) return;
 
     const numeric = Number(amount);
-    if (!Number.isFinite(numeric) || numeric < 100) {
-      setError('সর্বনিম্ন ৳100.00 উত্তোলন করা যাবে।');
+    if (!Number.isFinite(numeric) || numeric < 250) {
+      setError('সর্বনিম্ন ২৫০৳ উত্তোলন করা যাবে।');
       return;
     }
     if (numeric > balance) {
@@ -441,13 +441,13 @@ export function WithdrawModal({
 
           <input
             type="number"
-            min={100}
+            min={250}
             value={amount}
             onChange={(e) => {
               setAmount(e.target.value);
               if (error) setError('');
             }}
-            placeholder="উত্তোলনের পরিমাণ (সর্বনিম্ন ৳100)"
+            placeholder="উত্তোলনের পরিমাণ (সর্বনিম্ন ২৫০৳)"
             className="h-[48px] w-full rounded-xl border border-emerald-950/15 bg-[#f7fbf8] px-4 text-sm font-semibold tabular-nums text-[#0f291a] focus:border-[#18b163] focus:bg-white focus:outline-none"
           />
 
@@ -475,6 +475,28 @@ export function WithdrawModal({
           >
             উত্তোলন নিশ্চিত করুন
           </button>
+
+          <section className="rounded-[14px] border border-[#e3efe7] bg-[#f7fbf8] p-4 text-[13.5px] leading-[1.7] text-[#284533]">
+            <h3 className="text-[14.5px] font-bold text-[#10291a]">
+              💳 উত্তোলন নীতিমালা (Withdrawal Policy)
+            </h3>
+            <p className="mt-1.5 text-[#43604e]">
+              সদস্যদের সুবিধার্থে আমাদের উত্তোলন কার্যক্রম নির্দিষ্ট নিয়ম ও সময়সূচি অনুযায়ী পরিচালিত
+              হয়।
+            </p>
+            <ul className="mt-2.5 space-y-1 pl-4 text-[#1f3b2a] list-disc">
+              <li>সর্বনিম্ন উত্তোলন: ২৫০৳</li>
+              <li>উত্তোলন প্রক্রিয়াকরণের সময়: ০–২৪ ঘণ্টা</li>
+              <li>দৈনিক উত্তোলন সীমা: সর্বোচ্চ ৩ বার</li>
+              <li>উত্তোলনের সময়: সকাল ১০:০০টা – সন্ধ্যা ৬:০০টা</li>
+              <li>উত্তোলন কার্যক্রম: রবিবার থেকে শুক্রবার</li>
+            </ul>
+            <p className="mt-2.5 border-t border-[#e3efe7] pt-2.5 text-[12.5px] text-[#43604e]">
+              <strong className="font-semibold text-[#10291a]">বিশেষ দ্রষ্টব্য:</strong> নির্ধারিত
+              সময়ের মধ্যে উত্তোলনের অনুরোধ জমা দিন। সকল উত্তোলন অনুরোধ নির্ধারিত নিয়ম ও প্রক্রিয়া
+              অনুযায়ী সম্পন্ন করা হবে।
+            </p>
+          </section>
         </form>
       )}
     </ModalShell>

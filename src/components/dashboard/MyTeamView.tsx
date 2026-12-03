@@ -1,0 +1,777 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
+import { UserAccount } from '../../types/auth';
+
+interface MyTeamViewProps {
+  account: UserAccount;
+  onClose: () => void;
+}
+
+interface VipTier {
+  name: string;
+  goal: number;
+  cash: number | null;
+  salary: number | null;
+  about?: string[];
+}
+
+interface TeamMember {
+  id: string;
+  date: string;
+  lv: 1 | 2 | 3;
+  active: boolean;
+  amount: number;
+  fresh: boolean;
+}
+
+export const TEAM_DATA: {
+  code: string;
+  vip: VipTier[];
+  about: string[];
+  members: TeamMember[];
+} = {
+  code: 'XUWKLI',
+  vip: [
+    { name: 'VIP1', goal: 10, cash: 200, salary: 500 },
+    { name: 'VIP2', goal: 25, cash: 300, salary: 1200 },
+    { name: 'VIP3', goal: 50, cash: null, salary: null },
+  ],
+  about: [
+    '# একসাথে এগিয়ে যাই, একসাথে সাফল্য অর্জন করি',
+    'আমরা বিশ্বাস করি, একটি শক্তিশালী দলের ভিত্তি হলো পারস্পরিক সহযোগিতা, সম্মিলিত প্রচেষ্টা এবং অভিন্ন লক্ষ্য। প্রতিটি সদস্য এই যাত্রার একটি গুরুত্বপূর্ণ অংশ। আপনার সক্রিয় অংশগ্রহণ, দায়িত্বশীল ভূমিকা এবং ধারাবাহিক অবদানই আমাদের দলের সামগ্রিক শক্তি ও অগ্রগতিকে আরও গতিশীল করে তোলে।',
+    '# আপনার দলের অগ্রগতির সঙ্গে বাড়বে আপনার অর্জনের সুযোগ।',
+    'দলের সদস্যসংখ্যা ও নির্ধারিত কার্যক্রমের অগ্রগতির ভিত্তিতে বিভিন্ন পর্যায়ে বিশেষ পুরস্কার এবং মাসিক বেতন পাওয়ার সুযোগ রয়েছে। প্রতিটি নির্ধারিত লক্ষ্য অর্জনের ক্ষেত্রে এককালীন নগদ পুরস্কার প্রদান করা হবে। পাশাপাশি, যোগ্যতার শর্ত পূরণ করে নির্দিষ্ট পর্যায়ে পৌঁছালে নিয়মিত মাসিক বেতন পাওয়ার সুযোগ তৈরি হবে।',
+    '# আপনার আমন্ত্রণ, আমাদের সম্মিলিত অগ্রগতি',
+    'আপনার নিজস্ব রেফারেল কোড এবং QR কোড ব্যবহার করে বন্ধু, পরিচিতজন ও আগ্রহী ব্যক্তিদের আমাদের দলে আমন্ত্রণ জানান। নতুন সদস্যদের অংশগ্রহণের মাধ্যমে দলের নেটওয়ার্ক সম্প্রসারিত হবে এবং সম্মিলিতভাবে নির্ধারিত লক্ষ্য অর্জনের পথ আরও সহজ হবে।',
+    'আমরা চাই, প্রত্যেক সদস্য নিজের সক্ষমতা অনুযায়ী এগিয়ে যাক, অন্যদের এগিয়ে যেতে সহযোগিতা করুক এবং একটি সুসংগঠিত ও সক্রিয় দল গড়ে তুলতে ভূমিকা রাখুক।',
+    '> একটি দল, একটি লক্ষ্য, একটি সম্মিলিত যাত্রা।',
+    'আসুন, একসাথে এগিয়ে যাই, লক্ষ্য অর্জন করি এবং নিজেদের সাফল্যের মাধ্যমে দলের পরিচয়কে আরও উজ্জ্বল করে তুলি।',
+    '~ Together We Grow. Together We Achieve.',
+  ],
+  members: [
+    { id: '76185808', date: '২০২৬-১১-২৮', lv: 1, active: true, amount: 4500, fresh: true },
+    { id: '48203917', date: '২০২৬-১১-২৫', lv: 1, active: true, amount: 3200, fresh: true },
+    { id: '59127340', date: '২০২৬-১১-১৯', lv: 2, active: true, amount: 2800, fresh: false },
+    { id: '30684215', date: '২০২৬-১১-১২', lv: 3, active: false, amount: 0, fresh: false },
+    { id: '91746032', date: '২০২৬-১১-০৮', lv: 2, active: true, amount: 1500, fresh: false },
+    { id: '20458731', date: '২০২৬-১১-০১', lv: 1, active: true, amount: 1200, fresh: false },
+    { id: '63907124', date: '২০২৬-১০-২৯', lv: 1, active: true, amount: 900, fresh: false },
+    { id: '85231706', date: '২০২৬-১০-২৫', lv: 1, active: false, amount: 0, fresh: false },
+    { id: '17394852', date: '২০২৬-১০-২২', lv: 1, active: true, amount: 2100, fresh: false },
+    { id: '54086239', date: '২০২৬-১০-১৮', lv: 1, active: true, amount: 700, fresh: false },
+    { id: '92613475', date: '২০২৬-১০-১৪', lv: 1, active: true, amount: 1800, fresh: false },
+    { id: '38725190', date: '২০২৬-১০-১০', lv: 1, active: true, amount: 600, fresh: false },
+    { id: '71540986', date: '২০২৬-১০-০৬', lv: 1, active: false, amount: 0, fresh: false },
+  ],
+};
+
+function bn(n: number): string {
+  return Number(n).toLocaleString('bn-BD');
+}
+
+function getClaimStorageKey(userId: string): string {
+  return `evergreen_team_claims_v1_${userId}`;
+}
+
+export function MyTeamView({ account, onClose }: MyTeamViewProps) {
+  const [selectedVipIndex, setSelectedVipIndex] = useState<number | null>(null);
+  const [filterTier, setFilterTier] = useState<1 | 2 | 3>(1);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeSlide, setActiveSlide] = useState(0);
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [toastMsg, setToastMsg] = useState('');
+  const [toastVisible, setToastVisible] = useState(false);
+  const [dialogState, setDialogState] = useState<{ open: boolean; msg: string; ok: boolean }>({
+    open: false,
+    msg: '',
+    ok: false,
+  });
+
+  const [claimedRewards, setClaimedRewards] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem(getClaimStorageKey(account.id));
+      return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const vsRef = useRef<HTMLDivElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const dialogTimerRef = useRef<number | null>(null);
+  const holdRef = useRef(false);
+  const resumeTimerRef = useRef<number | null>(null);
+
+  const siteOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://example.com';
+  const inviteLink = `${siteOrigin}/register?invite=${encodeURIComponent(TEAM_DATA.code)}`;
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [selectedVipIndex]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (dialogState.open) {
+          setDialogState((prev) => ({ ...prev, open: false }));
+          return;
+        }
+        if (selectedVipIndex !== null) {
+          setSelectedVipIndex(null);
+          return;
+        }
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [dialogState.open, selectedVipIndex, onClose]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(getClaimStorageKey(account.id));
+      setClaimedRewards(raw ? (JSON.parse(raw) as Record<string, boolean>) : {});
+    } catch {
+      setClaimedRewards({});
+    }
+  }, [account.id]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(getClaimStorageKey(account.id), JSON.stringify(claimedRewards));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [account.id, claimedRewards]);
+
+  useEffect(() => {
+    let cancelled = false;
+    QRCode.toDataURL(inviteLink, {
+      width: 244,
+      margin: 0,
+      color: {
+        dark: '#1c2430',
+        light: '#ffffff',
+      },
+      errorCorrectionLevel: 'M',
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl('');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [inviteLink]);
+
+  useEffect(() => {
+    if (selectedVipIndex !== null) return;
+    const vs = vsRef.current;
+    if (!vs) return;
+
+    const prefersReduced =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) return;
+
+    const onHoldStart = () => {
+      holdRef.current = true;
+      if (resumeTimerRef.current) {
+        window.clearTimeout(resumeTimerRef.current);
+        resumeTimerRef.current = null;
+      }
+    };
+
+    const onHoldEnd = () => {
+      if (resumeTimerRef.current) window.clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = window.setTimeout(() => {
+        holdRef.current = false;
+      }, 2500);
+    };
+
+    const startEvents = ['touchstart', 'pointerdown', 'mouseenter'] as const;
+    const endEvents = ['touchend', 'touchcancel', 'pointerup', 'mouseleave'] as const;
+
+    startEvents.forEach((ev) => vs.addEventListener(ev, onHoldStart));
+    endEvents.forEach((ev) => vs.addEventListener(ev, onHoldEnd));
+
+    const intervalId = window.setInterval(() => {
+      const count = vs.children.length;
+      if (count < 2 || holdRef.current || !vs.clientWidth) return;
+      const currentIdx = Math.round(vs.scrollLeft / vs.clientWidth);
+      vs.scrollTo({
+        left: ((currentIdx + 1) % count) * vs.clientWidth,
+        behavior: 'smooth',
+      });
+    }, 3500);
+
+    return () => {
+      startEvents.forEach((ev) => vs.removeEventListener(ev, onHoldStart));
+      endEvents.forEach((ev) => vs.removeEventListener(ev, onHoldEnd));
+      window.clearInterval(intervalId);
+      if (resumeTimerRef.current) window.clearTimeout(resumeTimerRef.current);
+    };
+  }, [selectedVipIndex]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (dialogTimerRef.current) window.clearTimeout(dialogTimerRef.current);
+    };
+  }, []);
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setToastVisible(true);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastVisible(false);
+    }, 1800);
+  };
+
+  const fallbackCopy = (text: string): boolean => {
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      textarea.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const copyText = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+      return fallbackCopy(text);
+    } catch {
+      return fallbackCopy(text);
+    }
+  };
+
+  const handleCopyCode = () => {
+    copyText(TEAM_DATA.code).then((ok) => {
+      showToast(ok ? 'রেফার কোড অনুলিপি হয়েছে' : 'অনুলিপি করা যায়নি');
+    });
+  };
+
+  const handleInvite = () => {
+    const msg = `আমার আমন্ত্রণ লিংক দিয়ে যোগ দিন: ${inviteLink}`;
+    try {
+      if (typeof navigator.share === 'function') {
+        navigator.share({ text: msg }).catch(() => {});
+        return;
+      }
+    } catch {
+      // Fallback to clipboard
+    }
+    copyText(msg).then((ok) => {
+      showToast(ok ? 'আমন্ত্রণ লিংক অনুলিপি হয়েছে' : 'অনুলিপি করা যায়নি');
+    });
+  };
+
+  const handleCarouselScroll = () => {
+    const vs = vsRef.current;
+    if (!vs || !vs.clientWidth) return;
+    const idx = Math.round(vs.scrollLeft / vs.clientWidth);
+    setActiveSlide(idx);
+  };
+
+  const openDialog = (msg: string, ok: boolean) => {
+    setDialogState({ open: true, msg, ok });
+    if (dialogTimerRef.current) window.clearTimeout(dialogTimerRef.current);
+    dialogTimerRef.current = window.setTimeout(() => {
+      setDialogState((prev) => ({ ...prev, open: false }));
+    }, 2800);
+  };
+
+  const closeDialog = () => {
+    if (dialogTimerRef.current) window.clearTimeout(dialogTimerRef.current);
+    setDialogState((prev) => ({ ...prev, open: false }));
+  };
+
+  const stats = useMemo(() => {
+    const total = TEAM_DATA.members.length;
+    const active = TEAM_DATA.members.filter((m) => m.active).length;
+    const fresh = TEAM_DATA.members.filter((m) => m.fresh).length;
+    const totalAmount = TEAM_DATA.members.reduce((sum, m) => sum + m.amount, 0);
+    const tier1Count = TEAM_DATA.members.filter((m) => m.lv === 1).length;
+    return { total, active, fresh, totalAmount, tier1Count };
+  }, []);
+
+  const filteredMembers = useMemo(() => {
+    const q = searchQuery.trim();
+    return TEAM_DATA.members.filter((m) => m.lv === filterTier && (!q || m.id.includes(q)));
+  }, [filterTier, searchQuery]);
+
+  const handleClaim = (vipIdx: number, kind: 'cash' | 'salary') => {
+    const vip = TEAM_DATA.vip[vipIdx];
+    if (!vip) return;
+    if (stats.tier1Count >= vip.goal) {
+      openDialog('সফল ভাবে জমা দেওয়া হয়েছে', true);
+      setClaimedRewards((prev) => ({ ...prev, [`${vipIdx}-${kind}`]: true }));
+    } else {
+      openDialog('এখনো কর্মী নিয়োগ হয়নি।', false);
+    }
+  };
+
+  const selectedVip = selectedVipIndex !== null ? TEAM_DATA.vip[selectedVipIndex] : null;
+
+  return (
+    <div className="min-h-screen w-full bg-[#f5f6f8] text-[15px] leading-[1.6] text-[#1c2430]">
+      <div className="mx-auto max-w-[480px] px-[14px] pb-[36px] pt-[6px]">
+        {selectedVip === null ? (
+          <div>
+            <header className="relative mb-[6px] flex h-[48px] items-center justify-center">
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="ফিরে যান"
+                className="absolute left-0 top-[4px] grid h-[40px] w-[40px] cursor-pointer place-items-center border-0 bg-transparent text-[#1c2430]"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  className="h-[22px] w-[22px] fill-none stroke-current"
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M15 5l-7 7 7 7" />
+                </svg>
+              </button>
+              <h1 className="m-0 text-[18px] font-semibold text-[#1c2430]">আমার দল</h1>
+            </header>
+
+            <section className="mb-[12px] flex items-center gap-[14px] rounded-[14px] border border-[#eceff2] bg-white p-[12px]">
+              <img
+                src="./assets/team-banner.jpg"
+                alt="দলের ব্যানার"
+                className="block h-auto w-[44%] shrink-0 basis-[44%] rounded-[8px]"
+              />
+              <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-[6px]">
+                <div className="grid h-[136px] w-[136px] place-items-center rounded-[10px] border border-[#eceff2] bg-white p-[6px] font-mono font-bold tracking-[2px]">
+                  {qrDataUrl ? (
+                    <img
+                      src={qrDataUrl}
+                      alt="QR কোড"
+                      className="block h-[122px] w-[122px]"
+                    />
+                  ) : (
+                    <span>{TEAM_DATA.code}</span>
+                  )}
+                </div>
+
+                <div className="w-[136px]">
+                  <span className="block text-center text-[12px] leading-[1.3] text-[#7a8491]">
+                    রেফার কোড
+                  </span>
+                  <div className="flex items-center justify-between gap-[6px]">
+                    <b className="font-mono text-[17px] font-bold tracking-[1.5px] text-[#1c2430]">
+                      {TEAM_DATA.code}
+                    </b>
+                    <button
+                      type="button"
+                      onClick={handleCopyCode}
+                      className="cursor-pointer rounded-[8px] border border-[#eceff2] bg-[#f5f6f8] px-[10px] py-[4px] text-[13px] text-[#1c2430]"
+                    >
+                      অনুলিপি
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleInvite}
+                  className="block w-[136px] cursor-pointer rounded-[10px] border-0 bg-[#178a5a] px-[8px] py-[7px] text-[14px] font-semibold text-white active:bg-[#0e6b45]"
+                >
+                  আমন্ত্রণ
+                </button>
+              </div>
+            </section>
+
+            <section className="mb-[12px] grid grid-cols-2 rounded-[14px] border border-[#eceff2] bg-white">
+              <div className="border-r border-[#eceff2] px-[14px] py-[13px]">
+                <small className="block text-[13px] text-[#7a8491]">মোট সদস্য</small>
+                <strong className="text-[20px] font-bold text-[#1c2430]">{bn(stats.total)}</strong>
+              </div>
+              <div className="px-[14px] py-[13px]">
+                <small className="block text-[13px] text-[#7a8491]">উপস্থিত সদস্য</small>
+                <strong className="text-[20px] font-bold text-[#1c2430]">{bn(stats.active)}</strong>
+              </div>
+              <div className="border-r border-t border-[#eceff2] px-[14px] py-[13px]">
+                <small className="block text-[13px] text-[#7a8491]">এই সপ্তাহে নতুন</small>
+                <strong className="text-[20px] font-bold text-[#1c2430]">{bn(stats.fresh)}</strong>
+              </div>
+              <div className="border-t border-[#eceff2] px-[14px] py-[13px]">
+                <small className="block text-[13px] text-[#7a8491]">দলের মোট ক্রয়</small>
+                <strong className="text-[20px] font-bold text-[#1c2430]">
+                  ৳ {bn(stats.totalAmount)}
+                </strong>
+              </div>
+            </section>
+
+            <section className="mb-[12px] overflow-hidden rounded-[14px] border border-[#eceff2] bg-white pb-[12px] pt-[14px]">
+              <div
+                ref={vsRef}
+                onScroll={handleCarouselScroll}
+                className="flex snap-x snap-mandatory overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
+                {TEAM_DATA.vip.map((v, idx) => {
+                  const pct = Math.min(100, Math.round((stats.tier1Count / v.goal) * 100));
+                  const ok = stats.tier1Count >= v.goal;
+                  return (
+                    <div key={v.name} className="w-full shrink-0 basis-full snap-center px-[14px]">
+                      <div className="mb-[10px] flex items-center justify-between">
+                        <h3 className="m-0 text-[16px] font-semibold text-[#1c2430]">দলের লক্ষ্য</h3>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedVipIndex(idx)}
+                          className="cursor-pointer rounded-[6px] border border-[#178a5a] bg-transparent px-[8px] py-[1px] font-sans text-[12px] font-bold text-[#178a5a]"
+                        >
+                          {v.name} ›
+                        </button>
+                      </div>
+                      <div className="h-[8px] overflow-hidden rounded-[4px] bg-[#e8f4ee]">
+                        <div
+                          className="h-full rounded-[4px] bg-[#178a5a]"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <div className="mt-[6px] flex justify-between text-[13px] text-[#7a8491]">
+                        <span>
+                          {bn(stats.tier1Count)} / {bn(v.goal)} জন
+                        </span>
+                        <span className={ok ? 'font-semibold text-[#178a5a]' : ''}>
+                          {ok ? 'লক্ষ্য অর্জিত' : `${bn(pct)}%`}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="mt-[10px] flex justify-center gap-[5px]">
+                {TEAM_DATA.vip.map((v, idx) => (
+                  <i
+                    key={v.name}
+                    className={`block h-[6px] w-[6px] rounded-full transition-colors duration-300 ${
+                      activeSlide === idx ? 'bg-[#178a5a]' : 'bg-[#d5dae0]'
+                    }`}
+                  />
+                ))}
+              </div>
+            </section>
+
+            <section className="mb-[12px] rounded-[14px] border border-[#eceff2] bg-white px-[14px] pb-[4px] pt-[14px]">
+              <h3 className="m-0 mb-[10px] text-[16px] font-semibold text-[#1c2430]">সদস্য তালিকা</h3>
+              <div className="-mx-[14px] mb-[12px] flex border-b border-[#eceff2] px-[14px]">
+                {[
+                  { lv: 1 as const, label: 'প্রথম স্তর' },
+                  { lv: 2 as const, label: 'দ্বিতীয় স্তর' },
+                  { lv: 3 as const, label: 'তৃতীয় স্তর' },
+                ].map((tab) => {
+                  const isActive = filterTier === tab.lv;
+                  return (
+                    <button
+                      key={tab.lv}
+                      type="button"
+                      onClick={() => setFilterTier(tab.lv)}
+                      className={`-mb-[1px] flex-1 cursor-pointer border-0 border-b-2 bg-transparent pb-[9px] pt-[8px] text-[14px] ${
+                        isActive
+                          ? 'border-[#178a5a] font-semibold text-[#178a5a]'
+                          : 'border-transparent text-[#7a8491]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="আইডি দিয়ে খুঁজুন"
+                inputMode="numeric"
+                autoComplete="off"
+                className="mb-[4px] w-full rounded-[8px] border border-[#eceff2] bg-[#f5f6f8] px-[12px] py-[9px] text-[15px] text-[#1c2430] placeholder:text-[#7a8491] focus:border-[#178a5a] focus:outline-none"
+              />
+
+              <div>
+                {filteredMembers.length > 0 ? (
+                  filteredMembers.map((m, idx) => (
+                    <div
+                      key={m.id}
+                      className={`flex items-center justify-between py-[12px] ${
+                        idx > 0 ? 'border-t border-[#eceff2]' : ''
+                      }`}
+                    >
+                      <div>
+                        <b className="block text-[16px] font-bold text-[#1c2430]">ID:{m.id}</b>
+                        <small className="text-[13px] text-[#7a8491]">যোগদান: {m.date}</small>
+                      </div>
+                      <div className="text-right font-semibold text-[#1c2430]">
+                        ৳ {bn(m.amount)}
+                        <small
+                          className={`block text-[13px] font-normal ${
+                            m.active ? 'text-[#178a5a]' : 'text-[#c0503a]'
+                          }`}
+                        >
+                          {m.active ? 'উপস্থিত' : 'অনুপস্থিত'}
+                        </small>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="py-[22px] text-center text-[#7a8491]">
+                    কোনো সদস্য পাওয়া যায়নি
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+        ) : (
+          selectedVipIndex !== null && (
+            <div>
+              <header className="relative mb-[6px] flex h-[48px] items-center justify-center">
+                <button
+                  type="button"
+                  onClick={() => setSelectedVipIndex(null)}
+                  aria-label="ফিরে যান"
+                  className="absolute left-0 top-[4px] grid h-[40px] w-[40px] cursor-pointer place-items-center border-0 bg-transparent text-[#1c2430]"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    className="h-[22px] w-[22px] fill-none stroke-current"
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M15 5l-7 7 7 7" />
+                  </svg>
+                </button>
+                <h1 className="m-0 text-[18px] font-semibold text-[#1c2430]">
+                  {selectedVip.name}
+                </h1>
+              </header>
+
+              <section className="mb-[12px] rounded-[14px] border border-[#178a5a] bg-[#178a5a] px-[16px] py-[26px] text-center text-white">
+                <div className="font-sans text-[38px] font-extrabold leading-[1.1] tracking-[1px]">
+                  {selectedVip.name}
+                </div>
+                <p className="mt-[8px] text-[14px] text-white/90">
+                  শুধুমাত্র আপনার প্রথম অধিনস্তর সদস্য গণনা হবে।
+                </p>
+              </section>
+
+              {(() => {
+                const pct = Math.min(100, Math.round((stats.tier1Count / selectedVip.goal) * 100));
+                const ok = stats.tier1Count >= selectedVip.goal;
+                return (
+                  <section className="mb-[12px] rounded-[14px] border border-[#eceff2] bg-white p-[14px]">
+                    <div className="h-[8px] overflow-hidden rounded-[4px] bg-[#e8f4ee]">
+                      <div
+                        className="h-full rounded-[4px] bg-[#178a5a]"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <div className="mt-[6px] flex justify-between text-[13px] text-[#7a8491]">
+                      <span>
+                        {bn(stats.tier1Count)} / {bn(selectedVip.goal)} জন
+                      </span>
+                      <span className={ok ? 'font-semibold text-[#178a5a]' : ''}>
+                        {ok ? 'লক্ষ্য অর্জিত' : `${bn(pct)}%`}
+                      </span>
+                    </div>
+                  </section>
+                );
+              })()}
+
+              <section className="mb-[12px] grid grid-cols-2 rounded-[14px] border border-[#eceff2] bg-white">
+                {(() => {
+                  const cashClaimed = Boolean(claimedRewards[`${selectedVipIndex}-cash`]);
+                  const salaryClaimed = Boolean(claimedRewards[`${selectedVipIndex}-salary`]);
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        disabled={cashClaimed}
+                        onClick={() => handleClaim(selectedVipIndex, 'cash')}
+                        className={`w-full rounded-l-[14px] border-0 bg-transparent px-[14px] py-[16px] text-center ${
+                          cashClaimed ? 'cursor-default' : 'cursor-pointer active:bg-[#e8f4ee]'
+                        }`}
+                      >
+                        {cashClaimed && (
+                          <span className="mb-[4px] block text-[12px] font-semibold leading-[1.4] text-[#178a5a]">
+                            ইতিমধ্যে জমা দেওয়া হয়েছে
+                          </span>
+                        )}
+                        <small className="mb-[2px] block text-[13px] text-[#7a8491]">
+                          নগদ পুরষ্কার
+                        </small>
+                        <strong className="text-[26px] font-bold text-[#178a5a]">
+                          {selectedVip.cash == null ? (
+                            <em className="text-[14px] font-normal not-italic text-[#7a8491]">
+                              শীঘ্রই জানানো হবে
+                            </em>
+                          ) : (
+                            `৳ ${bn(selectedVip.cash)}`
+                          )}
+                        </strong>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={salaryClaimed}
+                        onClick={() => handleClaim(selectedVipIndex, 'salary')}
+                        className={`w-full rounded-r-[14px] border-0 border-l border-[#eceff2] bg-transparent px-[14px] py-[16px] text-center ${
+                          salaryClaimed ? 'cursor-default' : 'cursor-pointer active:bg-[#e8f4ee]'
+                        }`}
+                      >
+                        {salaryClaimed && (
+                          <span className="mb-[4px] block text-[12px] font-semibold leading-[1.4] text-[#178a5a]">
+                            ইতিমধ্যে জমা দেওয়া হয়েছে
+                          </span>
+                        )}
+                        <small className="mb-[2px] block text-[13px] text-[#7a8491]">
+                          মাসিক বেতন
+                        </small>
+                        <strong className="text-[26px] font-bold text-[#178a5a]">
+                          {selectedVip.salary == null ? (
+                            <em className="text-[14px] font-normal not-italic text-[#7a8491]">
+                              শীঘ্রই জানানো হবে
+                            </em>
+                          ) : (
+                            `৳ ${bn(selectedVip.salary)}`
+                          )}
+                        </strong>
+                      </button>
+                    </>
+                  );
+                })()}
+              </section>
+
+              <section className="mb-[12px] rounded-[14px] border border-[#eceff2] bg-white px-[16px] pb-[6px] pt-[16px]">
+                <h3 className="m-0 mb-[10px] text-[16px] font-semibold text-[#1c2430]">দলের কথা</h3>
+                {(selectedVip.about || TEAM_DATA.about).map((line, idx) => {
+                  const prefix = line.slice(0, 2);
+                  const text = line.slice(2);
+                  if (prefix === '# ') {
+                    return (
+                      <h4
+                        key={idx}
+                        className={`mb-[8px] text-[16px] font-bold leading-[1.5] text-[#1c2430] ${
+                          idx === 0 ? 'mt-[4px]' : 'mt-[18px]'
+                        }`}
+                      >
+                        {text}
+                      </h4>
+                    );
+                  }
+                  if (prefix === '> ') {
+                    return (
+                      <p
+                        key={idx}
+                        className="mb-[12px] border-l-[3px] border-[#178a5a] pl-[12px] font-semibold leading-[1.8] text-[#178a5a]"
+                      >
+                        {text}
+                      </p>
+                    );
+                  }
+                  if (prefix === '~ ') {
+                    return (
+                      <p
+                        key={idx}
+                        className="mb-[12px] pb-[10px] pt-[6px] text-center font-sans text-[14px] font-bold tracking-[0.3px] text-[#178a5a]"
+                      >
+                        {text}
+                      </p>
+                    );
+                  }
+                  return (
+                    <p key={idx} className="mb-[12px] leading-[1.8] text-[#1c2430]">
+                      {line}
+                    </p>
+                  );
+                })}
+              </section>
+
+              <div className="mt-[4px] flex justify-between">
+                {selectedVipIndex > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedVipIndex(selectedVipIndex - 1)}
+                    className="cursor-pointer rounded-[8px] border border-[#eceff2] bg-white px-[14px] py-[8px] text-[14px] font-semibold text-[#178a5a]"
+                  >
+                    ‹ {TEAM_DATA.vip[selectedVipIndex - 1].name}
+                  </button>
+                ) : (
+                  <span />
+                )}
+
+                {selectedVipIndex < TEAM_DATA.vip.length - 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedVipIndex(selectedVipIndex + 1)}
+                    className="cursor-pointer rounded-[8px] border border-[#eceff2] bg-white px-[14px] py-[8px] text-[14px] font-semibold text-[#178a5a]"
+                  >
+                    {TEAM_DATA.vip[selectedVipIndex + 1].name} ›
+                  </button>
+                ) : (
+                  <span />
+                )}
+              </div>
+            </div>
+          )
+        )}
+      </div>
+
+      {dialogState.open && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeDialog();
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#141c26]/40 p-[24px]"
+        >
+          <div className="w-full max-w-[300px] rounded-[14px] bg-white px-[20px] pb-[16px] pt-[24px] text-center">
+            <p
+              className={`mb-[16px] text-[17px] font-semibold leading-[1.6] ${
+                dialogState.ok ? 'text-[#178a5a]' : 'text-[#1c2430]'
+              }`}
+            >
+              {dialogState.msg}
+            </p>
+            <button
+              type="button"
+              onClick={closeDialog}
+              className="cursor-pointer rounded-[8px] border-0 bg-[#178a5a] px-[28px] py-[8px] text-[15px] font-semibold text-white"
+            >
+              ঠিক আছে
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div
+        className={`pointer-events-none fixed bottom-[24px] left-1/2 z-50 -translate-x-1/2 rounded-[8px] bg-[#1c2430] px-[16px] py-[7px] text-[14px] text-white transition-opacity duration-250 ${
+          toastVisible ? 'opacity-100' : 'opacity-0'
+        }`}
+      >
+        {toastMsg}
+      </div>
+    </div>
+  );
+}
