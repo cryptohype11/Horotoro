@@ -77,11 +77,14 @@ export function AccountOverview({
       setUpdateError(t.dashboard.verifyError);
       return;
     }
-    if (newWithdrawal.trim().length < 4) {
+    if (!/^\d{6}$/.test(newWithdrawal.trim())) {
       setUpdateError(t.errors.withdrawalMin);
       return;
     }
-    if (newWithdrawal.trim() === account.password) {
+    if (
+      newWithdrawal.trim() === account.password.trim() ||
+      newWithdrawal.trim() === currentPassword.trim()
+    ) {
       setUpdateError(t.errors.withdrawalSame);
       return;
     }
@@ -231,10 +234,18 @@ export function AccountOverview({
             <GlassInput
               icon={<KeyRound className="h-4 w-4" />}
               type="password"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength={6}
               value={newWithdrawal}
               onChange={(val) => {
-                setNewWithdrawal(val);
-                if (updateError) setUpdateError('');
+                const digitsOnly = val.replace(/\D/g, '').slice(0, 6);
+                setNewWithdrawal(digitsOnly);
+                if (digitsOnly && digitsOnly === account.password.trim()) {
+                  setUpdateError(t.errors.withdrawalSame);
+                } else if (updateError) {
+                  setUpdateError('');
+                }
                 if (updateSuccess) setUpdateSuccess(false);
               }}
               placeholder={t.dashboard.newWithdrawalPlaceholder}

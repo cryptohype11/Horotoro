@@ -5,13 +5,18 @@
     --font-sans: "Noto Serif Bengali", "Noto Sans Bengali", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   }
 
-  html,
-  body {
+  html {
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    background-color: #1c3a20;
-    color: #ffffff;
+    background-color: #ffffff;
+    color: #111827;
+    min-height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background-color: transparent;
     min-height: 100%;
   }
 
@@ -25,10 +30,10 @@
   input:-webkit-autofill,
   input:-webkit-autofill:hover,
   input:-webkit-autofill:focus {
-    -webkit-text-fill-color: #ffffff;
-    -webkit-box-shadow: 0 0 0px 1000px rgba(20, 42, 24, 0.35) inset;
+    -webkit-text-fill-color: #111827;
+    -webkit-box-shadow: 0 0 0px 1000px #ffffff inset;
     transition: background-color 5000s ease-in-out 0s;
-    caret-color: #ffffff;
+    caret-color: #111827;
   }
 }
 

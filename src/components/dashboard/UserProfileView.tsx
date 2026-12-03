@@ -537,17 +537,20 @@ export function UserProfileView({
       setSecurityFeedback({ type: 'err', text: 'বর্তমান লগইন পাসওয়ার্ড সঠিক নয়।' });
       return;
     }
-    if (newWithdrawalPass.trim().length < 4) {
+    if (!/^\d{6}$/.test(newWithdrawalPass.trim())) {
       setSecurityFeedback({
         type: 'err',
-        text: 'উত্তোলন পাসওয়ার্ড কমপক্ষে ৪ অক্ষরের হতে হবে।',
+        text: 'উত্তোলন পাসওয়ার্ড অবশ্যই ৬ ডিজিটের (শুধু সংখ্যা) হতে হবে।',
       });
       return;
     }
-    if (newWithdrawalPass.trim() === account.password) {
+    if (
+      newWithdrawalPass.trim() === account.password.trim() ||
+      newWithdrawalPass.trim() === currentLoginPass.trim()
+    ) {
       setSecurityFeedback({
         type: 'err',
-        text: 'উত্তোলন পাসওয়ার্ড লগইন পাসওয়ার্ড থেকে আলাদা দিন।',
+        text: 'উত্তোলন পাসওয়ার্ড এবং লগইন পাসওয়ার্ড একই হবে না।',
       });
       return;
     }
@@ -1384,12 +1387,23 @@ export function UserProfileView({
               <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#647f6e]" />
               <input
                 type="password"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={6}
                 value={newWithdrawalPass}
                 onChange={(e) => {
-                  setNewWithdrawalPass(e.target.value);
-                  if (securityFeedback) setSecurityFeedback(null);
+                  const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 6);
+                  setNewWithdrawalPass(digitsOnly);
+                  if (digitsOnly && digitsOnly === account.password.trim()) {
+                    setSecurityFeedback({
+                      type: 'err',
+                      text: 'উত্তোলন পাসওয়ার্ড এবং লগইন পাসওয়ার্ড একই হবে না।',
+                    });
+                  } else if (securityFeedback) {
+                    setSecurityFeedback(null);
+                  }
                 }}
-                placeholder="নতুন উত্তোলন পাসওয়ার্ড"
+                placeholder="নতুন উত্তোলন পাসওয়ার্ড (৬ ডিজিট)"
                 className="h-[46px] w-full rounded-xl bg-[#f4f8f5] pl-10 pr-4 text-sm text-[#142c1e] focus:bg-[#ecf5ee] focus:outline-none"
               />
             </div>

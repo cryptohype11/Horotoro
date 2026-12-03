@@ -1,13 +1,16 @@
-import { ReactNode, useId, useState } from 'react';
+import { HTMLAttributes, ReactNode, useId, useState } from 'react';
 import { AlertCircle, Eye, EyeOff } from 'lucide-react';
 
 interface GlassInputProps {
-  icon: ReactNode;
+  icon?: ReactNode;
   type?: 'text' | 'email' | 'password';
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
   autoComplete?: string;
+  inputMode?: HTMLAttributes<HTMLInputElement>['inputMode'];
+  pattern?: string;
+  maxLength?: number;
   error?: string;
   showPasswordLabel?: string;
   hidePasswordLabel?: string;
@@ -21,6 +24,9 @@ export function GlassInput({
   onChange,
   placeholder,
   autoComplete,
+  inputMode,
+  pattern,
+  maxLength,
   error,
   showPasswordLabel = 'Show password',
   hidePasswordLabel = 'Hide password',
@@ -33,24 +39,29 @@ export function GlassInput({
   const effectiveType = isPassword ? (revealed ? 'text' : 'password') : type;
 
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-1">
       <div
-        className={`group relative flex h-[54px] items-center rounded-[14px] border transition-all duration-150 ${
+        className={`relative flex h-[50px] items-center rounded-[8px] border bg-white transition-colors duration-150 ${
           error
-            ? 'border-rose-300/95 bg-rose-950/30 ring-2 ring-rose-400/25'
-            : 'border-white/75 bg-white/[0.04] hover:border-white/95 hover:bg-white/[0.08] focus-within:border-white focus-within:bg-black/15 focus-within:ring-2 focus-within:ring-white/25'
+            ? 'border-rose-500 ring-1 ring-rose-500/20'
+            : 'border-[#d3d8e0] hover:border-[#b5bdc9] focus-within:border-[#0d192b]'
         }`}
       >
-        <label
-          htmlFor={inputId}
-          className="pointer-events-none flex h-full w-[52px] shrink-0 items-center justify-center text-white/95"
-        >
-          {icon}
-        </label>
+        {icon && (
+          <label
+            htmlFor={inputId}
+            className="pointer-events-none flex h-full w-[44px] shrink-0 items-center justify-center text-[#8e96a3]"
+          >
+            {icon}
+          </label>
+        )}
 
         <input
           id={inputId}
           type={effectiveType}
+          inputMode={inputMode}
+          pattern={pattern}
+          maxLength={maxLength}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
@@ -58,7 +69,9 @@ export function GlassInput({
           disabled={disabled}
           aria-invalid={Boolean(error)}
           aria-describedby={error ? `${inputId}-error` : undefined}
-          className="h-full w-full bg-transparent pr-3 text-[16px] font-normal tracking-[0.01em] text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.2)] placeholder:font-normal placeholder:text-white/90 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+          className={`h-full w-full bg-transparent ${
+            icon ? 'pr-3' : 'px-4'
+          } text-[15px] font-normal text-[#111827] placeholder:text-[#8c939f] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60`}
         />
 
         {isPassword && (
@@ -67,12 +80,12 @@ export function GlassInput({
             onClick={() => setRevealed((prev) => !prev)}
             aria-label={revealed ? hidePasswordLabel : showPasswordLabel}
             aria-pressed={revealed}
-            className="mr-1 flex h-[44px] w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-xl text-white/90 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+            className="mr-1.5 flex h-[40px] w-[40px] shrink-0 cursor-pointer items-center justify-center rounded-md text-[#9ca3af] transition-colors hover:text-[#4b5563] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d192b]"
           >
             {revealed ? (
-              <Eye className="h-[22px] w-[22px]" strokeWidth={1.65} />
+              <Eye className="h-[19px] w-[19px]" strokeWidth={1.65} />
             ) : (
-              <EyeOff className="h-[22px] w-[22px]" strokeWidth={1.65} />
+              <EyeOff className="h-[19px] w-[19px]" strokeWidth={1.65} />
             )}
           </button>
         )}
@@ -82,9 +95,9 @@ export function GlassInput({
         <p
           id={`${inputId}-error`}
           role="alert"
-          className="flex items-start gap-1.5 pl-1 text-[13px] font-medium leading-snug text-rose-100 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]"
+          className="flex items-start gap-1.5 pl-0.5 text-[12.5px] font-medium leading-snug text-rose-600"
         >
-          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" aria-hidden="true" />
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-500" aria-hidden="true" />
           <span>{error}</span>
         </p>
       )}

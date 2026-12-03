@@ -453,12 +453,19 @@ export function WithdrawModal({
 
           <input
             type="password"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            maxLength={expectedWithdrawalPassword.length > 6 ? undefined : 6}
             value={withdrawalPass}
             onChange={(e) => {
-              setWithdrawalPass(e.target.value);
+              const raw = e.target.value;
+              const next = /^\d+$/.test(expectedWithdrawalPassword)
+                ? raw.replace(/\D/g, '').slice(0, Math.max(6, expectedWithdrawalPassword.length))
+                : raw;
+              setWithdrawalPass(next);
               if (error) setError('');
             }}
-            placeholder="আপনার নিবন্ধিত উত্তোলন পাসওয়ার্ড"
+            placeholder="আপনার ৬ ডিজিটের উত্তোলন পাসওয়ার্ড"
             className="h-[48px] w-full rounded-xl border border-emerald-950/15 bg-[#f7fbf8] px-4 text-sm font-medium text-[#0f291a] focus:border-[#18b163] focus:bg-white focus:outline-none"
           />
 
