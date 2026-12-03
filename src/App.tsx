@@ -237,12 +237,23 @@ export default function App() {
   }
 
   return (
-    <div className="relative flex min-h-screen w-full items-center justify-center overflow-x-hidden px-5 py-8 text-white selection:bg-[#49e656]/40 selection:text-white">
+    <div className="relative flex min-h-screen w-full items-center justify-center overflow-x-hidden px-5 py-6 text-white selection:bg-[#49e656]/40 selection:text-white">
       <EmeraldHillsBackdrop />
 
       <main className="relative z-10 flex w-full items-center justify-center">
         <section className="w-full max-w-[404px]">
-            <div className="glass-card rounded-[26px] px-7 py-9 sm:px-8 sm:py-10">
+            <div className="glass-card overflow-hidden rounded-[26px]">
+              {/* Top Evergreen Ship Banner */}
+              <div className="relative aspect-[16/9] w-full overflow-hidden border-b border-white/20">
+                <img
+                  src="./assets/aistudio/images__6__d9867b2c.jpeg"
+                  alt="এভারগ্রিন কন্টেইনার জাহাজ"
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover object-[center_62%]"
+                />
+              </div>
+
+              <div className="px-7 pb-8 pt-5 sm:px-8 sm:pb-9 sm:pt-6">
               <AnimatePresence mode="wait" initial={false}>
                 <motion.div
                   key={mode}
@@ -252,11 +263,11 @@ export default function App() {
                   transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
                 >
                   {/* Title & Subtitle */}
-                  <div className="mb-7">
-                    <h1 className="text-[40px] font-bold leading-[1.12] tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.16)] sm:text-[44px]">
+                  <div className="mb-6">
+                    <h1 className="text-[34px] font-bold leading-[1.12] tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.16)] sm:text-[38px]">
                       {mode === 'login' ? t.loginTitle : t.registerTitle}
                     </h1>
-                    <p className="mt-2 text-[17px] font-normal text-white/95 drop-shadow-[0_1px_4px_rgba(0,0,0,0.2)]">
+                    <p className="mt-1.5 text-[16px] font-normal text-white/95 drop-shadow-[0_1px_4px_rgba(0,0,0,0.2)]">
                       {mode === 'login' ? t.loginSubtitle : t.registerSubtitle}
                     </p>
                   </div>
@@ -433,6 +444,7 @@ export default function App() {
                   </div>
                 </motion.div>
               </AnimatePresence>
+              </div>
             </div>
           </section>
       </main>
