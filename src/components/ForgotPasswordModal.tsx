@@ -4,12 +4,19 @@ import { AnimatePresence, motion } from 'motion/react';
 import { TranslationBundle } from '../i18n/translations';
 import { UserAccount } from '../types/auth';
 import { GlassInput } from './GlassInput';
+import {
+  isSupabaseConfigured,
+  sendPasswordResetViaSupabase,
+  supabase,
+} from '../lib/supabase';
 
 interface ForgotPasswordModalProps {
   open: boolean;
   onClose: () => void;
   accounts: UserAccount[];
   onResetPassword: (accountId: string, newPassword: string) => void;
+  recoveryMode?: boolean;
+  onRecoveryComplete?: () => void;
   t: TranslationBundle;
 }
 
@@ -18,14 +25,20 @@ export function ForgotPasswordModal({
   onClose,
   accounts,
   onResetPassword,
+  recoveryMode = false,
+  onRecoveryComplete,
   t,
 }: ForgotPasswordModalProps) {
-  const [step, setStep] = useState<'lookup' | 'reset' | 'done'>('lookup');
+  const [step, setStep] = useState<'lookup' | 'reset' | 'done'>(
+    recoveryMode ? 'reset' : 'lookup'
+  );
   const [identifier, setIdentifier] = useState('');
   const [matchedAccount, setMatchedAccount] = useState<UserAccount | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
+  const [isBusy, setIsBusy] = useState(false);
+  const [customDoneMessage, setCustomDoneMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -35,18 +48,45 @@ export function ForgotPasswordModal({
       setNewPassword('');
       setConfirmPassword('');
       setError('');
+      setIsBusy(false);
+      setCustomDoneMessage(null);
       return;
+    }
+    if (recoveryMode) {
+      setStep('reset');
     }
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [open, onClose]);
+  }, [open, recoveryMode, onClose]);
 
-  const handleLookup = (e: FormEvent) => {
+  const handleLookup = async (e: FormEvent) => {
     e.preventDefault();
-    const cleaned = identifier.trim().toLowerCase();
+    const trimmed = identifier.trim();
+    if (!trimmed) {
+      setError('অনুগ্রহ করে ইউজার নাম বা ইমেইল লিখুন।');
+      return;
+    }
+
+    if (isSupabaseConfigured) {
+      setIsBusy(true);
+      setError('');
+      const res = await sendPasswordResetViaSupabase(trimmed);
+      setIsBusy(false);
+      if (!res.ok) {
+        setError(res.error ?? t.forgotModal.notFound);
+        return;
+      }
+      setCustomDoneMessage(
+        'আপনার নিবন্ধিত ইমেইলে পাসওয়ার্ড রিসেট লিংক পাঠানো হয়েছে। ইমেইলের লিংকে ক্লিক করে নতুন পাসওয়ার্ড সেট করুন।'
+      );
+      setStep('done');
+      return;
+    }
+
+    const cleaned = trimmed.toLowerCase();
     const found = accounts.find(
       (acc) => acc.username.toLowerCase() === cleaned || acc.email.toLowerCase() === cleaned
     );
@@ -59,7 +99,7 @@ export function ForgotPasswordModal({
     setStep('reset');
   };
 
-  const handleReset = (e: FormEvent) => {
+  const handleReset = async (e: FormEvent) => {
     e.preventDefault();
     if (newPassword.length < 6) {
       setError(t.errors.passwordMin);
@@ -69,6 +109,24 @@ export function ForgotPasswordModal({
       setError(t.forgotModal.mismatch);
       return;
     }
+
+    if (recoveryMode && isSupabaseConfigured && supabase) {
+      setIsBusy(true);
+      setError('');
+      const { error: updateErr } = await supabase.auth.updateUser({
+        password: newPassword,
+      });
+      setIsBusy(false);
+      if (updateErr) {
+        setError('পাসওয়ার্ড হালনাগাদ করা যায়নি। আবার চেষ্টা করুন।');
+        return;
+      }
+      onRecoveryComplete?.();
+      setCustomDoneMessage(t.forgotModal.successMessage);
+      setStep('done');
+      return;
+    }
+
     if (!matchedAccount) return;
     if (newPassword.trim() === matchedAccount.withdrawalPassword) {
       setError(t.errors.withdrawalSame);
@@ -134,23 +192,31 @@ export function ForgotPasswordModal({
                   }}
                   placeholder={t.forgotModal.identifierPlaceholder}
                   error={error}
+                  disabled={isBusy}
                 />
                 <button
                   type="submit"
-                  className="h-[48px] w-full cursor-pointer rounded-[8px] bg-[#0d192b] text-[15px] font-semibold text-white transition-colors hover:bg-[#172740] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d192b]"
+                  disabled={isBusy}
+                  className="h-[48px] w-full cursor-pointer rounded-[8px] bg-[#0d192b] text-[15px] font-semibold text-white transition-colors hover:bg-[#172740] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d192b] disabled:opacity-70"
                 >
-                  {t.forgotModal.findAccountBtn}
+                  {isBusy
+                    ? 'অপেক্ষা করুন...'
+                    : isSupabaseConfigured
+                      ? 'রিসেট লিংক পাঠান'
+                      : t.forgotModal.findAccountBtn}
                 </button>
               </form>
             )}
 
-            {step === 'reset' && matchedAccount && (
+            {step === 'reset' && (matchedAccount || recoveryMode) && (
               <form onSubmit={handleReset} className="space-y-3.5">
-                <div className="rounded-[8px] border border-[#e5e7eb] bg-[#f9fafb] px-4 py-2.5 text-sm text-[#4b5563]">
-                  <span className="font-semibold text-[#111827]">{matchedAccount.username}</span>
-                  <span className="mx-2 text-[#9ca3af]">·</span>
-                  <span>{matchedAccount.email}</span>
-                </div>
+                {matchedAccount && (
+                  <div className="rounded-[8px] border border-[#e5e7eb] bg-[#f9fafb] px-4 py-2.5 text-sm text-[#4b5563]">
+                    <span className="font-semibold text-[#111827]">{matchedAccount.username}</span>
+                    <span className="mx-2 text-[#9ca3af]">·</span>
+                    <span>{matchedAccount.email}</span>
+                  </div>
+                )}
 
                 <GlassInput
                   type="password"
@@ -162,6 +228,7 @@ export function ForgotPasswordModal({
                   placeholder={t.forgotModal.newPasswordPlaceholder}
                   showPasswordLabel={t.showPassword}
                   hidePasswordLabel={t.hidePassword}
+                  disabled={isBusy}
                 />
 
                 <GlassInput
@@ -175,13 +242,15 @@ export function ForgotPasswordModal({
                   showPasswordLabel={t.showPassword}
                   hidePasswordLabel={t.hidePassword}
                   error={error}
+                  disabled={isBusy}
                 />
 
                 <button
                   type="submit"
-                  className="h-[48px] w-full cursor-pointer rounded-[8px] bg-[#0d192b] text-[15px] font-semibold text-white transition-colors hover:bg-[#172740] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d192b]"
+                  disabled={isBusy}
+                  className="h-[48px] w-full cursor-pointer rounded-[8px] bg-[#0d192b] text-[15px] font-semibold text-white transition-colors hover:bg-[#172740] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d192b] disabled:opacity-70"
                 >
-                  {t.forgotModal.resetBtn}
+                  {isBusy ? 'অপেক্ষা করুন...' : t.forgotModal.resetBtn}
                 </button>
               </form>
             )}
@@ -192,7 +261,7 @@ export function ForgotPasswordModal({
                   <CheckCircle2 className="h-7 w-7" />
                 </div>
                 <p className="text-[14px] leading-relaxed text-[#4b5563]">
-                  {t.forgotModal.successMessage}
+                  {customDoneMessage ?? t.forgotModal.successMessage}
                 </p>
                 <button
                   type="button"

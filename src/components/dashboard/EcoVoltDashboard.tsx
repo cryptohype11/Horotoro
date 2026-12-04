@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ChevronRight,
@@ -34,6 +34,11 @@ import {
   formatTaka,
 } from '../../data/containerData';
 import {
+  isSupabaseConfigured,
+  loadPortfolioFromSupabase,
+  savePortfolioToSupabase,
+} from '../../lib/supabase';
+import {
   AnnouncementModal,
   InvestModal,
   RechargeModal,
@@ -46,7 +51,10 @@ import { BillSubTab, MyBillView } from './MyBillView';
 
 interface EcoVoltDashboardProps {
   account: UserAccount;
-  onUpdateWithdrawalPassword: (newWithdrawalPassword: string) => void;
+  onUpdateWithdrawalPassword: (
+    newWithdrawalPassword: string,
+    currentLoginPassword: string
+  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
   onLogout: () => void;
 }
 
@@ -136,57 +144,65 @@ function isLegacySolarBill(bill: BillRecord): boolean {
   return !matchesEvergreenPlan && !matchesBonusOrShare;
 }
 
+function sanitizePortfolioData(parsed: Partial<UserPortfolio>): {
+  sanitized: UserPortfolio;
+  hasLegacySolarData: boolean;
+} {
+  if (typeof parsed.balance !== 'number' || !Array.isArray(parsed.bills)) {
+    return { sanitized: createInitialPortfolio(), hasLegacySolarData: false };
+  }
+
+  const rawRentals = Array.isArray(parsed.activeRentals) ? parsed.activeRentals : [];
+  const cleanRentals = rawRentals.filter((rental) => !isLegacySolarRental(rental));
+  const cleanBills = parsed.bills.filter((bill) => !isLegacySolarBill(bill));
+
+  const removedSolarBills = parsed.bills.filter((bill) => isLegacySolarBill(bill));
+  const removedInvestCost = removedSolarBills
+    .filter((bill) => bill.type === 'invest')
+    .reduce((sum, bill) => sum + Math.abs(bill.amount), 0);
+  const removedDividendSum = removedSolarBills
+    .filter((bill) => bill.type === 'dividend')
+    .reduce((sum, bill) => sum + bill.amount, 0);
+
+  const hasLegacySolarData =
+    cleanRentals.length !== rawRentals.length || removedSolarBills.length > 0;
+
+  const cleanDividendTotal = cleanBills
+    .filter((bill) => bill.type === 'dividend')
+    .reduce((sum, bill) => sum + bill.amount, 0);
+
+  const nextBalance = hasLegacySolarData
+    ? parsed.balance + Math.max(0, removedInvestCost - removedDividendSum)
+    : parsed.balance;
+
+  const nextTotalEarned = hasLegacySolarData
+    ? cleanDividendTotal
+    : cleanDividendTotal > 0
+      ? Math.max(parsed.totalEarned ?? 0, cleanDividendTotal)
+      : 0;
+
+  const sanitized: UserPortfolio = {
+    balance: nextBalance,
+    totalEarned: nextTotalEarned,
+    activeRentals: cleanRentals,
+    bills: cleanBills,
+    withdrawals: Array.isArray(parsed.withdrawals)
+      ? parsed.withdrawals
+      : createInitialPortfolio().withdrawals,
+    deposits: Array.isArray(parsed.deposits)
+      ? parsed.deposits
+      : createInitialPortfolio().deposits,
+  };
+
+  return { sanitized, hasLegacySolarData };
+}
+
 function loadPortfolio(userId: string): UserPortfolio {
   try {
     const raw = localStorage.getItem(getPortfolioStorageKey(userId));
     if (!raw) return createInitialPortfolio();
-    const parsed = JSON.parse(raw) as UserPortfolio;
-    if (typeof parsed.balance !== 'number' || !Array.isArray(parsed.bills)) {
-      return createInitialPortfolio();
-    }
-
-    const rawRentals = Array.isArray(parsed.activeRentals) ? parsed.activeRentals : [];
-    const cleanRentals = rawRentals.filter((rental) => !isLegacySolarRental(rental));
-    const cleanBills = parsed.bills.filter((bill) => !isLegacySolarBill(bill));
-
-    const removedSolarBills = parsed.bills.filter((bill) => isLegacySolarBill(bill));
-    const removedInvestCost = removedSolarBills
-      .filter((bill) => bill.type === 'invest')
-      .reduce((sum, bill) => sum + Math.abs(bill.amount), 0);
-    const removedDividendSum = removedSolarBills
-      .filter((bill) => bill.type === 'dividend')
-      .reduce((sum, bill) => sum + bill.amount, 0);
-
-    const hasLegacySolarData =
-      cleanRentals.length !== rawRentals.length || removedSolarBills.length > 0;
-
-    const cleanDividendTotal = cleanBills
-      .filter((bill) => bill.type === 'dividend')
-      .reduce((sum, bill) => sum + bill.amount, 0);
-
-    const nextBalance = hasLegacySolarData
-      ? parsed.balance + Math.max(0, removedInvestCost - removedDividendSum)
-      : parsed.balance;
-
-    const nextTotalEarned = hasLegacySolarData
-      ? cleanDividendTotal
-      : cleanDividendTotal > 0
-        ? Math.max(parsed.totalEarned ?? 0, cleanDividendTotal)
-        : 0;
-
-    const sanitized: UserPortfolio = {
-      ...parsed,
-      balance: nextBalance,
-      totalEarned: nextTotalEarned,
-      activeRentals: cleanRentals,
-      bills: cleanBills,
-      withdrawals: Array.isArray(parsed.withdrawals)
-        ? parsed.withdrawals
-        : createInitialPortfolio().withdrawals,
-      deposits: Array.isArray(parsed.deposits)
-        ? parsed.deposits
-        : createInitialPortfolio().deposits,
-    };
+    const parsed = JSON.parse(raw) as Partial<UserPortfolio>;
+    const { sanitized, hasLegacySolarData } = sanitizePortfolioData(parsed);
 
     if (hasLegacySolarData) {
       try {
@@ -333,8 +349,44 @@ export function EcoVoltDashboard({
   const [requestedProfileSheet, setRequestedProfileSheet] = useState<ProfileSheet>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
+  const hydratedPortfolioUserRef = useRef<string | null>(null);
+
   useEffect(() => {
-    setPortfolio(loadPortfolio(account.id));
+    const localInitial = loadPortfolio(account.id);
+    hydratedPortfolioUserRef.current = null;
+    setPortfolio(localInitial);
+
+    if (!isSupabaseConfigured) {
+      hydratedPortfolioUserRef.current = account.id;
+      return;
+    }
+
+    let cancelled = false;
+    loadPortfolioFromSupabase(account.id)
+      .then((remote) => {
+        if (cancelled) return;
+        if (remote) {
+          const { sanitized } = sanitizePortfolioData(remote);
+          setPortfolio(sanitized);
+          try {
+            localStorage.setItem(getPortfolioStorageKey(account.id), JSON.stringify(sanitized));
+          } catch {
+            // Ignore storage quota errors
+          }
+        } else {
+          void savePortfolioToSupabase(account.id, localInitial);
+        }
+        hydratedPortfolioUserRef.current = account.id;
+      })
+      .catch(() => {
+        if (!cancelled) {
+          hydratedPortfolioUserRef.current = account.id;
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [account.id]);
 
   useEffect(() => {
@@ -352,6 +404,16 @@ export function EcoVoltDashboard({
     } catch {
       // Ignore storage quota errors
     }
+
+    if (!isSupabaseConfigured || hydratedPortfolioUserRef.current !== account.id) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void savePortfolioToSupabase(account.id, portfolio);
+    }, 350);
+
+    return () => window.clearTimeout(timer);
   }, [account.id, portfolio]);
 
   const activeDashboardSubPage = Boolean(
@@ -1222,9 +1284,12 @@ export function EcoVoltDashboard({
                 onOpenBills={() => setMyBillTab('withdrawals')}
                 onOpenShare={() => setShareOpen(true)}
                 onCreditBonus={handleCreditBonus}
-                onUpdateWithdrawalPassword={(pwd) => {
-                  onUpdateWithdrawalPassword(pwd);
-                  showToast('উত্তোলন পাসওয়ার্ড হালনাগাদ হয়েছে।');
+                onUpdateWithdrawalPassword={async (pwd, currentLoginPass) => {
+                  const res = await onUpdateWithdrawalPassword(pwd, currentLoginPass);
+                  if (res.ok) {
+                    showToast('উত্তোলন পাসওয়ার্ড হালনাগাদ হয়েছে।');
+                  }
+                  return res;
                 }}
                 onSubPageChange={setProfileSubPageOpen}
                 onLogout={onLogout}

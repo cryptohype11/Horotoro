@@ -24,6 +24,11 @@ import {
 import { UserAccount } from '../../types/auth';
 import { UserPortfolio } from '../../types/dashboard';
 import { formatCompactTaka, formatTaka } from '../../data/containerData';
+import {
+  isSupabaseConfigured,
+  loadExtrasFromSupabase,
+  saveExtrasToSupabase,
+} from '../../lib/supabase';
 import { MyTeamView, TEAM_DATA } from './MyTeamView';
 
 export interface BankCardInfo {
@@ -62,7 +67,10 @@ interface UserProfileViewProps {
   onOpenBills: () => void;
   onOpenShare: () => void;
   onCreditBonus: (amount: number, title: string, subtitle?: string) => void;
-  onUpdateWithdrawalPassword: (newWithdrawalPassword: string) => void;
+  onUpdateWithdrawalPassword: (
+    newWithdrawalPassword: string,
+    currentLoginPassword: string
+  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
   onSubPageChange?: (isOpen: boolean) => void;
   onLogout: () => void;
 }
@@ -319,15 +327,23 @@ export function UserProfileView({
   const [revealWithdrawal, setRevealWithdrawal] = useState(false);
   const [currentLoginPass, setCurrentLoginPass] = useState('');
   const [newWithdrawalPass, setNewWithdrawalPass] = useState('');
+  const [isUpdatingSecurity, setIsUpdatingSecurity] = useState(false);
   const [securityFeedback, setSecurityFeedback] = useState<{
     type: 'ok' | 'err';
     text: string;
   } | null>(null);
 
+  const hydratedExtrasUserRef = useRef<string | null>(null);
+
   useEffect(() => {
     const nextExtras = loadProfileExtras(account.id);
+    hydratedExtrasUserRef.current = null;
     setExtras(nextExtras);
-    if (!nextExtras.bankCard) {
+    if (nextExtras.bankCard) {
+      setBankProvider(nextExtras.bankCard.provider);
+      setBankHolder(nextExtras.bankCard.accountName);
+      setBankNumber(nextExtras.bankCard.accountNumber);
+    } else {
       setBankProvider('');
       setBankHolder('');
       setBankNumber('');
@@ -337,6 +353,48 @@ export function UserProfileView({
     setGeneratedOtp(null);
     setOtpInput('');
     setBankError('');
+
+    if (!isSupabaseConfigured) {
+      hydratedExtrasUserRef.current = account.id;
+      return;
+    }
+
+    let cancelled = false;
+    loadExtrasFromSupabase(account.id)
+      .then((remote) => {
+        if (cancelled) return;
+        if (remote) {
+          const mergedExtras: ProfileExtras = {
+            points: remote.points,
+            bankCard: remote.bankCard,
+            spinsUsedToday: remote.spinsUsedToday,
+            tier1SpinsUsed: remote.tier1SpinsUsed,
+          };
+          setExtras(mergedExtras);
+          if (remote.bankCard) {
+            setBankProvider(remote.bankCard.provider);
+            setBankHolder(remote.bankCard.accountName);
+            setBankNumber(remote.bankCard.accountNumber);
+          }
+          try {
+            localStorage.setItem(getExtrasKey(account.id), JSON.stringify(mergedExtras));
+          } catch {
+            // Ignore quota errors
+          }
+        } else {
+          void saveExtrasToSupabase(account.id, nextExtras);
+        }
+        hydratedExtrasUserRef.current = account.id;
+      })
+      .catch(() => {
+        if (!cancelled) {
+          hydratedExtrasUserRef.current = account.id;
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [account.id, account.email]);
 
   useEffect(() => {
@@ -353,6 +411,16 @@ export function UserProfileView({
     } catch {
       // Ignore quota errors
     }
+
+    if (!isSupabaseConfigured || hydratedExtrasUserRef.current !== account.id) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void saveExtrasToSupabase(account.id, extras);
+    }, 350);
+
+    return () => window.clearTimeout(timer);
   }, [account.id, extras]);
 
   const numericId = useMemo(() => deriveNumericId(account.id + account.username), [account]);
@@ -531,9 +599,13 @@ export function UserProfileView({
     });
   };
 
-  const handleUpdateSecurity = (e: FormEvent) => {
+  const handleUpdateSecurity = async (e: FormEvent) => {
     e.preventDefault();
-    if (currentLoginPass !== account.password) {
+    if (!currentLoginPass) {
+      setSecurityFeedback({ type: 'err', text: 'বর্তমান লগইন পাসওয়ার্ড লিখুন।' });
+      return;
+    }
+    if (!isSupabaseConfigured && currentLoginPass !== account.password) {
       setSecurityFeedback({ type: 'err', text: 'বর্তমান লগইন পাসওয়ার্ড সঠিক নয়।' });
       return;
     }
@@ -545,8 +617,8 @@ export function UserProfileView({
       return;
     }
     if (
-      newWithdrawalPass.trim() === account.password.trim() ||
-      newWithdrawalPass.trim() === currentLoginPass.trim()
+      newWithdrawalPass.trim() === currentLoginPass.trim() ||
+      (account.password && newWithdrawalPass.trim() === account.password.trim())
     ) {
       setSecurityFeedback({
         type: 'err',
@@ -554,7 +626,19 @@ export function UserProfileView({
       });
       return;
     }
-    onUpdateWithdrawalPassword(newWithdrawalPass.trim());
+
+    setIsUpdatingSecurity(true);
+    const result = await onUpdateWithdrawalPassword(newWithdrawalPass.trim(), currentLoginPass);
+    setIsUpdatingSecurity(false);
+
+    if (!result.ok) {
+      setSecurityFeedback({
+        type: 'err',
+        text: result.error ?? 'উত্তোলন পাসওয়ার্ড হালনাগাদ করা যায়নি।',
+      });
+      return;
+    }
+
     setCurrentLoginPass('');
     setNewWithdrawalPass('');
     setSecurityFeedback({ type: 'ok', text: 'উত্তোলন পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে।' });
@@ -1394,7 +1478,11 @@ export function UserProfileView({
                 onChange={(e) => {
                   const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 6);
                   setNewWithdrawalPass(digitsOnly);
-                  if (digitsOnly && digitsOnly === account.password.trim()) {
+                  if (
+                    digitsOnly &&
+                    ((account.password && digitsOnly === account.password.trim()) ||
+                      (currentLoginPass && digitsOnly === currentLoginPass.trim()))
+                  ) {
                     setSecurityFeedback({
                       type: 'err',
                       text: 'উত্তোলন পাসওয়ার্ড এবং লগইন পাসওয়ার্ড একই হবে না।',
@@ -1404,7 +1492,8 @@ export function UserProfileView({
                   }
                 }}
                 placeholder="নতুন উত্তোলন পাসওয়ার্ড (৬ ডিজিট)"
-                className="h-[46px] w-full rounded-xl bg-[#f4f8f5] pl-10 pr-4 text-sm text-[#142c1e] focus:bg-[#ecf5ee] focus:outline-none"
+                disabled={isUpdatingSecurity}
+                className="h-[46px] w-full rounded-xl bg-[#f4f8f5] pl-10 pr-4 text-sm text-[#142c1e] focus:bg-[#ecf5ee] focus:outline-none disabled:opacity-70"
               />
             </div>
 
@@ -1420,9 +1509,10 @@ export function UserProfileView({
 
             <button
               type="submit"
-              className="h-[46px] w-full cursor-pointer rounded-full bg-[#15945b] text-sm font-bold text-white hover:bg-[#117e4d]"
+              disabled={isUpdatingSecurity}
+              className="h-[46px] w-full cursor-pointer rounded-full bg-[#15945b] text-sm font-bold text-white hover:bg-[#117e4d] disabled:opacity-70"
             >
-              পাসওয়ার্ড হালনাগাদ করুন
+              {isUpdatingSecurity ? 'হালনাগাদ হচ্ছে...' : 'পাসওয়ার্ড হালনাগাদ করুন'}
             </button>
           </form>
         </div>

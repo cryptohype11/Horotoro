@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { UserAccount } from '../../types/auth';
+import {
+  isSupabaseConfigured,
+  loadTeamClaimsFromSupabase,
+  saveTeamClaimsToSupabase,
+} from '../../lib/supabase';
 
 interface MyTeamViewProps {
   account: UserAccount;
@@ -130,13 +135,50 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [dialogState.open, selectedVipIndex, onClose]);
 
+  const hydratedClaimsUserRef = useRef<string | null>(null);
+
   useEffect(() => {
+    let localClaims: Record<string, boolean> = {};
     try {
       const raw = localStorage.getItem(getClaimStorageKey(account.id));
-      setClaimedRewards(raw ? (JSON.parse(raw) as Record<string, boolean>) : {});
+      localClaims = raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
     } catch {
-      setClaimedRewards({});
+      localClaims = {};
     }
+
+    hydratedClaimsUserRef.current = null;
+    setClaimedRewards(localClaims);
+
+    if (!isSupabaseConfigured) {
+      hydratedClaimsUserRef.current = account.id;
+      return;
+    }
+
+    let cancelled = false;
+    loadTeamClaimsFromSupabase(account.id)
+      .then((remote) => {
+        if (cancelled) return;
+        if (remote && Object.keys(remote).length > 0) {
+          setClaimedRewards(remote);
+          try {
+            localStorage.setItem(getClaimStorageKey(account.id), JSON.stringify(remote));
+          } catch {
+            // Ignore storage errors
+          }
+        } else if (Object.keys(localClaims).length > 0) {
+          void saveTeamClaimsToSupabase(account.id, localClaims);
+        }
+        hydratedClaimsUserRef.current = account.id;
+      })
+      .catch(() => {
+        if (!cancelled) {
+          hydratedClaimsUserRef.current = account.id;
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [account.id]);
 
   useEffect(() => {
@@ -145,6 +187,16 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
     } catch {
       // Ignore storage errors
     }
+
+    if (!isSupabaseConfigured || hydratedClaimsUserRef.current !== account.id) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void saveTeamClaimsToSupabase(account.id, claimedRewards);
+    }, 300);
+
+    return () => window.clearTimeout(timer);
   }, [account.id, claimedRewards]);
 
   useEffect(() => {

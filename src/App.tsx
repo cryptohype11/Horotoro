@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AuthFormErrors, AuthMode, UserAccount } from './types/auth';
 import { translations } from './i18n/translations';
@@ -8,6 +8,14 @@ import { GlassCheckbox } from './components/GlassCheckbox';
 import { TermsModal } from './components/TermsModal';
 import { ForgotPasswordModal } from './components/ForgotPasswordModal';
 import { EcoVoltDashboard } from './components/dashboard/EcoVoltDashboard';
+import {
+  fetchUserAccountFromSupabase,
+  isSupabaseConfigured,
+  signInWithSupabase,
+  signUpWithSupabase,
+  supabase,
+  verifyAndUpdateWithdrawalPasswordInSupabase,
+} from './lib/supabase';
 
 const STORAGE_ACCOUNTS_KEY = 'sobuj_prantor_accounts_v1';
 const STORAGE_REMEMBER_KEY = 'sobuj_prantor_remembered_user_v1';
@@ -28,12 +36,17 @@ export default function App() {
   const [mode, setMode] = useState<AuthMode>('login');
   const [accounts, setAccounts] = useState<UserAccount[]>(() => loadStoredAccounts());
   const [activeUserId, setActiveUserId] = useState<string | null>(() => {
+    if (isSupabaseConfigured) return null;
     try {
       return localStorage.getItem(STORAGE_SESSION_KEY);
     } catch {
       return null;
     }
   });
+  const [supabaseAccount, setSupabaseAccount] = useState<UserAccount | null>(null);
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(isSupabaseConfigured);
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [infoNotice, setInfoNotice] = useState<string | null>(null);
 
   // Form fields
   const [username, setUsername] = useState(() => {
@@ -62,6 +75,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (isSupabaseConfigured) return;
     try {
       localStorage.setItem(STORAGE_ACCOUNTS_KEY, JSON.stringify(accounts));
     } catch {
@@ -69,14 +83,81 @@ export default function App() {
     }
   }, [accounts]);
 
-  const activeAccount = useMemo(
-    () => accounts.find((acc) => acc.id === activeUserId) ?? null,
-    [accounts, activeUserId]
-  );
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) {
+      setIsAuthChecking(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    const hydrateSessionUser = async (
+      user: { id: string; email?: string; user_metadata?: Record<string, unknown>; created_at?: string } | null
+    ) => {
+      if (!user) {
+        if (!cancelled) {
+          setSupabaseAccount(null);
+          setIsAuthChecking(false);
+        }
+        return;
+      }
+
+      const meta = (user.user_metadata ?? {}) as Record<string, string | undefined>;
+      const profile = await fetchUserAccountFromSupabase(user.id, {
+        username: meta.username,
+        email: user.email,
+        withdrawalPassword: meta.withdrawal_password,
+        createdAt: user.created_at,
+      });
+
+      if (!cancelled) {
+        setSupabaseAccount(profile);
+        setIsAuthChecking(false);
+      }
+    };
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => hydrateSessionUser(data.session?.user ?? null))
+      .catch(() => {
+        if (!cancelled) setIsAuthChecking(false);
+      });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setRecoveryOpen(true);
+        setForgotOpen(true);
+        return;
+      }
+      if (event === 'SIGNED_OUT') {
+        if (!cancelled) {
+          setSupabaseAccount(null);
+          setIsAuthChecking(false);
+        }
+        return;
+      }
+      if (session?.user) {
+        void hydrateSessionUser(session.user);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  const activeAccount = useMemo(() => {
+    if (isSupabaseConfigured) return supabaseAccount;
+    return accounts.find((acc) => acc.id === activeUserId) ?? null;
+  }, [accounts, activeUserId, supabaseAccount]);
 
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
     setErrors({});
+    setInfoNotice(null);
     setPassword('');
     setWithdrawalPassword('');
   };
@@ -85,9 +166,12 @@ export default function App() {
     if (errors[field] || errors.general) {
       setErrors((prev) => ({ ...prev, [field]: undefined, general: undefined }));
     }
+    if (infoNotice) {
+      setInfoNotice(null);
+    }
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const nextErrors: AuthFormErrors = {};
     const trimmedUser = username.trim();
@@ -134,7 +218,87 @@ export default function App() {
 
     setIsSubmitting(true);
     setErrors({});
+    setInfoNotice(null);
 
+    if (isSupabaseConfigured) {
+      try {
+        if (mode === 'register') {
+          const result = await signUpWithSupabase({
+            username: trimmedUser,
+            email: trimmedEmail,
+            password,
+            withdrawalPassword: withdrawalPassword.trim(),
+          });
+
+          if (result.errorMessage) {
+            setErrors({
+              [result.errorField ?? 'general']: result.errorMessage,
+            });
+            setIsSubmitting(false);
+            return;
+          }
+
+          if (result.needsEmailConfirmation) {
+            setInfoNotice(
+              'নিবন্ধন সম্পন্ন হয়েছে! অনুগ্রহ করে আপনার ইমেইলের ইনবক্স বা স্প্যাম ফোল্ডার থেকে ভেরিফিকেশন লিংকে ক্লিক করে তারপর লগইন করুন।'
+            );
+            setMode('login');
+            setPassword('');
+            setWithdrawalPassword('');
+            setIsSubmitting(false);
+            return;
+          }
+
+          if (result.account) {
+            setSupabaseAccount(result.account);
+            try {
+              localStorage.setItem(STORAGE_REMEMBER_KEY, result.account.username);
+            } catch {
+              // Ignore storage errors
+            }
+            setPassword('');
+            setWithdrawalPassword('');
+          }
+          setIsSubmitting(false);
+          return;
+        }
+
+        const signInResult = await signInWithSupabase({
+          identifier: trimmedUser,
+          password,
+        });
+
+        if (signInResult.errorMessage || !signInResult.account) {
+          setErrors({
+            general: signInResult.errorMessage ?? t.errors.invalidCredentials,
+          });
+          setIsSubmitting(false);
+          return;
+        }
+
+        setSupabaseAccount(signInResult.account);
+        try {
+          if (rememberMe) {
+            localStorage.setItem(STORAGE_REMEMBER_KEY, signInResult.account.username);
+          } else {
+            localStorage.removeItem(STORAGE_REMEMBER_KEY);
+          }
+        } catch {
+          // Ignore storage errors
+        }
+        setPassword('');
+        setIsSubmitting(false);
+        return;
+      } catch {
+        setErrors({
+          general: 'সার্ভারের সাথে সংযোগ করতে সমস্যা হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+        });
+        setIsSubmitting(false);
+        return;
+      }
+    }
+
+    // Local fallback mode when Supabase env vars are not configured
     window.setTimeout(() => {
       if (mode === 'register') {
         const duplicate = accounts.some(
@@ -204,20 +368,59 @@ export default function App() {
     );
   };
 
-  const handleUpdateWithdrawalPassword = (newWithdrawalPassword: string) => {
-    if (!activeAccount) return;
+  const handleUpdateWithdrawalPassword = async (
+    newWithdrawalPassword: string,
+    currentLoginPassword: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!activeAccount) {
+      return { ok: false, error: 'কোনো সক্রিয় অ্যাকাউন্ট পাওয়া যায়নি।' };
+    }
+
+    if (isSupabaseConfigured) {
+      const result = await verifyAndUpdateWithdrawalPasswordInSupabase({
+        userId: activeAccount.id,
+        email: activeAccount.email,
+        currentLoginPassword,
+        newWithdrawalPassword,
+      });
+
+      if (result.ok) {
+        setSupabaseAccount((prev) =>
+          prev ? { ...prev, withdrawalPassword: newWithdrawalPassword } : prev
+        );
+      }
+      return result;
+    }
+
+    if (currentLoginPassword !== activeAccount.password) {
+      return { ok: false, error: 'বর্তমান লগইন পাসওয়ার্ড সঠিক নয়।' };
+    }
+    if (newWithdrawalPassword.trim() === activeAccount.password.trim()) {
+      return { ok: false, error: 'উত্তোলন পাসওয়ার্ড এবং লগইন পাসওয়ার্ড একই হবে না।' };
+    }
+
     setAccounts((prev) =>
       prev.map((acc) =>
         acc.id === activeAccount.id ? { ...acc, withdrawalPassword: newWithdrawalPassword } : acc
       )
     );
+    return { ok: true };
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    if (isSupabaseConfigured && supabase) {
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        // Ignore signOut network errors
+      }
+      setSupabaseAccount(null);
+    }
     setActiveUserId(null);
     setMode('login');
     setPassword('');
     setErrors({});
+    setInfoNotice(null);
     try {
       localStorage.removeItem(STORAGE_SESSION_KEY);
     } catch {
@@ -225,7 +428,18 @@ export default function App() {
     }
   };
 
-  if (activeAccount) {
+  if (isAuthChecking) {
+    return (
+      <div className="flex min-h-[100dvh] w-full items-center justify-center bg-white text-[#14171f]">
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="h-7 w-7 animate-spin text-[#0d192b]" aria-hidden="true" />
+          <p className="text-sm font-medium text-[#6b7280]">অ্যাকাউন্ট লোড হচ্ছে...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (activeAccount && !recoveryOpen) {
     return (
       <EcoVoltDashboard
         account={activeAccount}
@@ -262,6 +476,20 @@ export default function App() {
               exit={{ opacity: 0, y: -5 }}
               transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
             >
+              {/* Info Notice (e.g. Email Verification Needed) */}
+              {infoNotice && (
+                <div
+                  role="status"
+                  className="mb-3.5 flex items-start gap-2 rounded-[8px] border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[13px] leading-snug text-emerald-800"
+                >
+                  <CheckCircle2
+                    className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
+                    aria-hidden="true"
+                  />
+                  <span>{infoNotice}</span>
+                </div>
+              )}
+
               {/* General Auth Error */}
               {errors.general && (
                 <div
@@ -458,9 +686,14 @@ export default function App() {
 
       <ForgotPasswordModal
         open={forgotOpen}
-        onClose={() => setForgotOpen(false)}
+        onClose={() => {
+          setForgotOpen(false);
+          setRecoveryOpen(false);
+        }}
         accounts={accounts}
         onResetPassword={handleResetPassword}
+        recoveryMode={recoveryOpen}
+        onRecoveryComplete={() => setRecoveryOpen(false)}
         t={t}
       />
     </div>
