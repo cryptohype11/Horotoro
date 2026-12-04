@@ -16,7 +16,8 @@ import {
 } from 'lucide-react';
 import { AnnouncementItem, ContainerPlan } from '../../types/dashboard';
 import { formatTaka } from '../../data/containerData';
-import type { BankCardInfo } from './UserProfileView';
+import type { BankCardInfo } from '../../lib/profileExtras';
+import type { PaymentSettings } from '../../lib/supabase';
 
 interface ModalShellProps {
   open: boolean;
@@ -74,12 +75,18 @@ function ModalShell({ open, onClose, title, subtitle, children }: ModalShellProp
   );
 }
 
-/* 1. Recharge Modal */
+/* 1. Real Recharge Modal (Requires Sender Number & TrxID -> Pending Verification) */
 interface RechargeModalProps {
   open: boolean;
   onClose: () => void;
   balance: number;
-  onConfirmRecharge: (amount: number, method: string) => void;
+  paymentSettings?: PaymentSettings;
+  onConfirmRecharge: (payload: {
+    amount: number;
+    method: string;
+    senderNumber: string;
+    trxId: string;
+  }) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
 }
 
 const RECHARGE_PRESETS = [600, 1500, 3200, 6500];
@@ -89,21 +96,76 @@ export function RechargeModal({
   open,
   onClose,
   balance,
+  paymentSettings,
   onConfirmRecharge,
 }: RechargeModalProps) {
   const [amount, setAmount] = useState('600');
   const [method, setMethod] = useState('বিকাশ');
+  const [senderNumber, setSenderNumber] = useState('');
+  const [trxId, setTrxId] = useState('');
+  const [copiedNum, setCopiedNum] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSubmit = (e: FormEvent) => {
+  useEffect(() => {
+    if (!open) {
+      setSenderNumber('');
+      setTrxId('');
+      setError('');
+      setSubmitting(false);
+    }
+  }, [open]);
+
+  const merchantNumber =
+    method === 'বিকাশ'
+      ? paymentSettings?.bkashNumber
+      : method === 'নগদ'
+        ? paymentSettings?.nagadNumber
+        : paymentSettings?.rocketNumber;
+
+  const handleCopyMerchant = async () => {
+    if (!merchantNumber) return;
+    try {
+      await navigator.clipboard.writeText(merchantNumber);
+    } catch {
+      // Ignore clipboard unavailability
+    }
+    setCopiedNum(true);
+    window.setTimeout(() => setCopiedNum(false), 1800);
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const numeric = Number(amount);
     if (!Number.isFinite(numeric) || numeric < 100) {
       setError('সর্বনিম্ন ৳100.00 রিচার্জ করতে হবে।');
       return;
     }
-    onConfirmRecharge(numeric, method);
+    const cleanSender = senderNumber.replace(/[\s-]/g, '');
+    if (!/^01[3-9]\d{8}$/.test(cleanSender)) {
+      setError('সঠিক ১১ সংখ্যার প্রেরকের মোবাইল নম্বর লিখুন।');
+      return;
+    }
+    const cleanTrx = trxId.trim().toUpperCase();
+    if (cleanTrx.length < 4) {
+      setError('সঠিক ট্রানজেকশন আইডি (TrxID) লিখুন।');
+      return;
+    }
+
+    setSubmitting(true);
     setError('');
+    const result = await onConfirmRecharge({
+      amount: numeric,
+      method,
+      senderNumber: cleanSender,
+      trxId: cleanTrx,
+    });
+    setSubmitting(false);
+
+    if (!result.ok) {
+      setError(result.error ?? 'রিচার্জ অনুরোধ জমা দেওয়া যায়নি।');
+      return;
+    }
     onClose();
   };
 
@@ -124,7 +186,10 @@ export function RechargeModal({
               <button
                 key={item}
                 type="button"
-                onClick={() => setMethod(item)}
+                onClick={() => {
+                  setMethod(item);
+                  setCopiedNum(false);
+                }}
                 className={`h-[44px] cursor-pointer rounded-xl border text-sm font-semibold transition-all whitespace-nowrap ${
                   method === item
                     ? 'border-[#16a85c] bg-[#eaf8ee] text-[#0b7e47]'
@@ -135,6 +200,33 @@ export function RechargeModal({
               </button>
             ))}
           </div>
+        </div>
+
+        {/* Receiver Agent / Merchant Number Box */}
+        <div className="rounded-xl border border-emerald-950/10 bg-[#f4faf5] p-3.5">
+          <p className="text-xs font-semibold text-[#476452]">
+            {method} ক্যাশ-ইন / সেন্ড মানি নম্বর
+          </p>
+          {merchantNumber ? (
+            <div className="mt-1.5 flex items-center justify-between gap-2">
+              <span className="font-mono text-[17px] font-bold tracking-wide text-[#0d7a47]">
+                {merchantNumber}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyMerchant}
+                className="flex h-[32px] cursor-pointer items-center gap-1 rounded-lg bg-white px-2.5 text-xs font-semibold text-[#0d7a47] shadow-xs"
+              >
+                {copiedNum ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{copiedNum ? 'কপি হয়েছে' : 'কপি'}</span>
+              </button>
+            </div>
+          ) : (
+            <p className="mt-1 text-xs text-[#647e6e]">
+              প্রাপকের নম্বর এখনো সেট করা হয়নি। পেমেন্ট করে নিচের ঘরে তথ্য জমা দিন অথবা সাপোর্টে
+              যোগাযোগ করুন।
+            </p>
+          )}
         </div>
 
         <div>
@@ -162,17 +254,44 @@ export function RechargeModal({
           </div>
         </div>
 
+        <input
+          type="number"
+          min={100}
+          value={amount}
+          onChange={(e) => {
+            setAmount(e.target.value);
+            if (error) setError('');
+          }}
+          placeholder="রিচার্জের পরিমাণ (সর্বনিম্ন ১০০৳)"
+          disabled={submitting}
+          className="h-[48px] w-full rounded-xl border border-emerald-950/15 bg-[#f7fbf8] px-4 text-base font-semibold tabular-nums text-[#0f291a] focus:border-[#18b163] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#55ca3a]/25"
+        />
+
+        <input
+          type="tel"
+          inputMode="numeric"
+          maxLength={11}
+          value={senderNumber}
+          onChange={(e) => {
+            setSenderNumber(e.target.value.replace(/\D/g, '').slice(0, 11));
+            if (error) setError('');
+          }}
+          placeholder="আপনার যে নম্বর থেকে টাকা পাঠিয়েছেন (০১...)"
+          disabled={submitting}
+          className="h-[48px] w-full rounded-xl border border-emerald-950/15 bg-[#f7fbf8] px-4 text-sm font-medium tabular-nums text-[#0f291a] focus:border-[#18b163] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#55ca3a]/25"
+        />
+
         <div>
           <input
-            type="number"
-            min={100}
-            value={amount}
+            type="text"
+            value={trxId}
             onChange={(e) => {
-              setAmount(e.target.value);
+              setTrxId(e.target.value.toUpperCase());
               if (error) setError('');
             }}
-            placeholder="অন্যান্য পরিমাণ লিখুন"
-            className="h-[48px] w-full rounded-xl border border-emerald-950/15 bg-[#f7fbf8] px-4 text-base font-semibold tabular-nums text-[#0f291a] focus:border-[#18b163] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#55ca3a]/25"
+            placeholder="ট্রানজেকশন আইডি (TrxID) লিখুন"
+            disabled={submitting}
+            className="h-[48px] w-full rounded-xl border border-emerald-950/15 bg-[#f7fbf8] px-4 text-sm font-semibold uppercase tracking-wide text-[#0f291a] focus:border-[#18b163] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#55ca3a]/25"
           />
           {error && (
             <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-rose-600">
@@ -182,11 +301,16 @@ export function RechargeModal({
           )}
         </div>
 
+        <p className="text-xs leading-relaxed text-[#54705e]">
+          অনুরোধ জমা দেওয়ার পর পেমেন্ট যাচাই সম্পন্ন হলে ব্যালেন্স স্বয়ংক্রিয়ভাবে যুক্ত হবে।
+        </p>
+
         <button
           type="submit"
-          className="h-[50px] w-full cursor-pointer rounded-full bg-[#15945b] text-[16px] font-bold text-white transition-colors hover:bg-[#117e4d]"
+          disabled={submitting}
+          className="h-[50px] w-full cursor-pointer rounded-full bg-[#15945b] text-[16px] font-bold text-white transition-colors hover:bg-[#117e4d] disabled:opacity-70"
         >
-          রিচার্জ নিশ্চিত করুন
+          {submitting ? 'জমা হচ্ছে...' : 'রিচার্জ অনুরোধ জমা দিন'}
         </button>
       </form>
     </ModalShell>
@@ -198,7 +322,10 @@ interface InvestModalProps {
   plan: ContainerPlan | null;
   balance: number;
   onClose: () => void;
-  onConfirmInvest: (plan: ContainerPlan, units: number) => void;
+  onConfirmInvest: (
+    plan: ContainerPlan,
+    units: number
+  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
   onOpenRecharge: () => void;
 }
 
@@ -210,9 +337,13 @@ export function InvestModal({
   onOpenRecharge,
 }: InvestModalProps) {
   const [units, setUnits] = useState(1);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     setUnits(1);
+    setSubmitting(false);
+    setError('');
   }, [plan]);
 
   if (!plan) return null;
@@ -221,6 +352,18 @@ export function InvestModal({
   const dailyReturn = plan.dailyDividend * units;
   const totalReturn = plan.totalDividend * units;
   const insufficient = totalCost > balance;
+
+  const handleConfirm = async () => {
+    setSubmitting(true);
+    setError('');
+    const res = await onConfirmInvest(plan, units);
+    setSubmitting(false);
+    if (!res.ok) {
+      setError(res.error ?? 'বিনিয়োগ সম্পন্ন করা যায়নি।');
+      return;
+    }
+    onClose();
+  };
 
   return (
     <ModalShell
@@ -234,6 +377,7 @@ export function InvestModal({
           <img
             src={plan.image}
             alt={plan.code}
+            decoding="async"
             referrerPolicy="no-referrer"
             style={{ objectPosition: plan.imagePosition ?? 'center' }}
             className="h-20 w-24 shrink-0 rounded-xl object-cover"
@@ -298,6 +442,13 @@ export function InvestModal({
           </div>
         </div>
 
+        {error && (
+          <p className="flex items-center gap-1.5 text-xs font-medium text-rose-600">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            <span>{error}</span>
+          </p>
+        )}
+
         {insufficient ? (
           <div className="space-y-3">
             <p className="flex items-center gap-2 rounded-xl bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-800">
@@ -318,13 +469,11 @@ export function InvestModal({
         ) : (
           <button
             type="button"
-            onClick={() => {
-              onConfirmInvest(plan, units);
-              onClose();
-            }}
-            className="h-[50px] w-full cursor-pointer rounded-full bg-[#15945b] text-[16px] font-bold text-white transition-colors hover:bg-[#117e4d]"
+            disabled={submitting}
+            onClick={handleConfirm}
+            className="h-[50px] w-full cursor-pointer rounded-full bg-[#15945b] text-[16px] font-bold text-white transition-colors hover:bg-[#117e4d] disabled:opacity-70"
           >
-            বিনিয়োগ নিশ্চিত করুন
+            {submitting ? 'প্রক্রিয়াধীন...' : 'বিনিয়োগ নিশ্চিত করুন'}
           </button>
         )}
       </div>
@@ -332,7 +481,7 @@ export function InvestModal({
   );
 }
 
-/* 3. Withdraw Modal (Requires Bound Bank Card) */
+/* 3. Withdraw Modal (Requires Bound Bank Card + Server Verification) */
 interface WithdrawModalProps {
   open: boolean;
   onClose: () => void;
@@ -344,8 +493,9 @@ interface WithdrawModalProps {
     amount: number,
     walletNumber: string,
     method: string,
-    accountHolder: string
-  ) => void;
+    accountHolder: string,
+    withdrawalPassword: string
+  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
 }
 
 export function WithdrawModal({
@@ -359,6 +509,7 @@ export function WithdrawModal({
 }: WithdrawModalProps) {
   const [amount, setAmount] = useState('');
   const [withdrawalPass, setWithdrawalPass] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -366,10 +517,11 @@ export function WithdrawModal({
       setAmount('');
       setWithdrawalPass('');
       setError('');
+      setSubmitting(false);
     }
   }, [open]);
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!boundBankCard) return;
 
@@ -382,16 +534,26 @@ export function WithdrawModal({
       setError('আপনার বর্তমান ব্যালেন্স পর্যাপ্ত নয়।');
       return;
     }
-    if (withdrawalPass.trim() !== expectedWithdrawalPassword) {
+    if (expectedWithdrawalPassword && withdrawalPass.trim() !== expectedWithdrawalPassword) {
       setError('উত্তোলন পাসওয়ার্ড সঠিক নয়।');
       return;
     }
-    onConfirmWithdraw(
+
+    setSubmitting(true);
+    setError('');
+    const result = await onConfirmWithdraw(
       numeric,
       boundBankCard.accountNumber,
       boundBankCard.provider,
-      boundBankCard.accountName
+      boundBankCard.accountName,
+      withdrawalPass.trim()
     );
+    setSubmitting(false);
+
+    if (!result.ok) {
+      setError(result.error ?? 'উত্তোলন অনুরোধ জমা দেওয়া যায়নি।');
+      return;
+    }
     onClose();
   };
 
@@ -423,7 +585,6 @@ export function WithdrawModal({
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Bound Bank Card Displayed in Card Layout */}
           <div className="rounded-[16px] bg-[#14422a] p-4.5 text-white">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[13px] font-semibold text-[#cbe9d6]">
@@ -448,6 +609,7 @@ export function WithdrawModal({
               if (error) setError('');
             }}
             placeholder="উত্তোলনের পরিমাণ (সর্বনিম্ন ২৫০৳)"
+            disabled={submitting}
             className="h-[48px] w-full rounded-xl border border-emerald-950/15 bg-[#f7fbf8] px-4 text-sm font-semibold tabular-nums text-[#0f291a] focus:border-[#18b163] focus:bg-white focus:outline-none"
           />
 
@@ -455,17 +617,14 @@ export function WithdrawModal({
             type="password"
             inputMode="numeric"
             pattern="[0-9]*"
-            maxLength={expectedWithdrawalPassword.length > 6 ? undefined : 6}
+            maxLength={6}
             value={withdrawalPass}
             onChange={(e) => {
-              const raw = e.target.value;
-              const next = /^\d+$/.test(expectedWithdrawalPassword)
-                ? raw.replace(/\D/g, '').slice(0, Math.max(6, expectedWithdrawalPassword.length))
-                : raw;
-              setWithdrawalPass(next);
+              setWithdrawalPass(e.target.value.replace(/\D/g, '').slice(0, 6));
               if (error) setError('');
             }}
             placeholder="আপনার ৬ ডিজিটের উত্তোলন পাসওয়ার্ড"
+            disabled={submitting}
             className="h-[48px] w-full rounded-xl border border-emerald-950/15 bg-[#f7fbf8] px-4 text-sm font-medium text-[#0f291a] focus:border-[#18b163] focus:bg-white focus:outline-none"
           />
 
@@ -478,9 +637,10 @@ export function WithdrawModal({
 
           <button
             type="submit"
-            className="h-[50px] w-full cursor-pointer rounded-full bg-[#15945b] text-[16px] font-bold text-white transition-colors hover:bg-[#117e4d]"
+            disabled={submitting}
+            className="h-[50px] w-full cursor-pointer rounded-full bg-[#15945b] text-[16px] font-bold text-white transition-colors hover:bg-[#117e4d] disabled:opacity-70"
           >
-            উত্তোলন নিশ্চিত করুন
+            {submitting ? 'জমা হচ্ছে...' : 'উত্তোলন নিশ্চিত করুন'}
           </button>
 
           <section className="rounded-[14px] border border-[#e3efe7] bg-[#f7fbf8] p-4 text-[13.5px] leading-[1.7] text-[#284533]">
@@ -510,17 +670,43 @@ export function WithdrawModal({
   );
 }
 
-/* 4. Share Friends Modal */
+/* 4. Share Friends Modal (Real Referral Code & Working Invite Link) */
 interface ShareModalProps {
   open: boolean;
   onClose: () => void;
-  username: string;
+  referralCode: string;
 }
 
-export function ShareModal({ open, onClose, username }: ShareModalProps) {
+export function ShareModal({ open, onClose, referralCode }: ShareModalProps) {
   const [copied, setCopied] = useState(false);
-  const inviteCode = `EG-${username.slice(0, 4).toUpperCase().replace(/[^A-Z0-9]/g, 'X')}2026`;
-  const inviteLink = `${window.location.origin}/?ref=${encodeURIComponent(inviteCode)}`;
+  const [codeCopied, setCodeCopied] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const inviteLink = `${window.location.origin}${window.location.pathname}?invite=${encodeURIComponent(
+    referralCode
+  )}`;
+
+  useEffect(() => {
+    if (!open || !inviteLink) return;
+    let cancelled = false;
+    import('qrcode')
+      .then((QRCode) =>
+        QRCode.default.toDataURL(inviteLink, {
+          width: 280,
+          margin: 1,
+          color: { dark: '#0f291a', light: '#ffffff' },
+          errorCorrectionLevel: 'M',
+        })
+      )
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, inviteLink]);
 
   const handleCopy = async () => {
     try {
@@ -533,22 +719,61 @@ export function ShareModal({ open, onClose, username }: ShareModalProps) {
     }
   };
 
+  const handleCopyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(referralCode);
+      setCodeCopied(true);
+      window.setTimeout(() => setCodeCopied(false), 2000);
+    } catch {
+      setCodeCopied(true);
+      window.setTimeout(() => setCodeCopied(false), 2000);
+    }
+  };
+
   return (
     <ModalShell
       open={open}
       onClose={onClose}
       title="বন্ধুদের আমন্ত্রণ জানান"
-      subtitle="প্রতি সফল আমন্ত্রণে বিশেষ কন্টেইনার বোনাস উপভোগ করুন"
+      subtitle="প্রতি সফল আমন্ত্রণে বিশেষ ফ্যাসিলিটি বোনাস উপভোগ করুন"
     >
       <div className="space-y-4">
         <div className="rounded-2xl bg-[#f2f8f4] p-4 text-center">
-          <div className="mx-auto mb-2 flex h-11 w-11 items-center justify-center rounded-full bg-white text-[#0e9b5c] shadow-sm">
-            <Share2 className="h-5 w-5" />
+          <div className="mx-auto mb-3 flex h-[176px] w-[176px] items-center justify-center rounded-2xl border border-emerald-950/10 bg-white p-2.5 shadow-sm">
+            {qrDataUrl ? (
+              <img
+                src={qrDataUrl}
+                alt="আমন্ত্রণ QR কোড"
+                width={156}
+                height={156}
+                className="h-[156px] w-[156px]"
+              />
+            ) : (
+              <Share2 className="h-7 w-7 text-[#0e9b5c]" />
+            )}
           </div>
           <p className="text-xs text-[#4b6856]">আপনার ব্যক্তিগত আমন্ত্রণ কোড</p>
-          <p className="mt-1 font-mono text-xl font-bold tracking-widest text-[#0f291a]">
-            {inviteCode}
-          </p>
+          <div className="mt-1 flex items-center justify-center gap-2">
+            <p className="font-mono text-xl font-bold tracking-widest text-[#0f291a]">
+              {referralCode}
+            </p>
+            <button
+              type="button"
+              onClick={handleCopyCode}
+              className="rounded-md border border-emerald-950/10 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0d7a47] hover:bg-emerald-50 cursor-pointer"
+            >
+              {codeCopied ? 'কপি হয়েছে' : 'কপি'}
+            </button>
+          </div>
+          {qrDataUrl && (
+            <a
+              href={qrDataUrl}
+              download={`equinix-invite-${referralCode}.png`}
+              className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-[#0d7a47] hover:underline"
+            >
+              <span>QR কোড ডাউনলোড করুন</span>
+            </a>
+          )}
         </div>
 
         <div className="flex items-center gap-2 rounded-xl border border-emerald-950/10 bg-[#f7fbf8] p-2 pl-3.5">
@@ -564,8 +789,8 @@ export function ShareModal({ open, onClose, username }: ShareModalProps) {
         </div>
 
         <p className="text-xs leading-relaxed text-[#526e5c]">
-          আপনার বন্ধুরা এই লিংক ব্যবহার করে নিবন্ধন ও কন্টেইনার ইউনিট ভাড়া নিলে স্বয়ংক্রিয়ভাবে
-          ভাগাভাগি মুনাফা আপনার অ্যাকাউন্টে যুক্ত হবে।
+          আপনার বন্ধুরা এই QR কোড স্ক্যান করে বা লিংক ব্যবহার করে নিবন্ধন ও ফ্যাসিলিটি প্যাকেজ ভাড়া
+          নিলে স্বয়ংক্রিয়ভাবে ৮% ভাগাভাগি মুনাফা আপনার অ্যাকাউন্টে যুক্ত হবে।
         </p>
       </div>
     </ModalShell>
@@ -595,7 +820,7 @@ export function AnnouncementModal({
       open={open}
       onClose={onClose}
       title={active ? active.title : 'সকল ঘোষণা'}
-      subtitle={active ? active.date : 'এভারগ্রিন কন্টেইনার আপডেট ও সংবাদ'}
+      subtitle={active ? active.date : 'ইকুইনিক্স ডাটা সেন্টার আপডেট ও সংবাদ'}
     >
       {active ? (
         <div className="space-y-4">
@@ -629,28 +854,48 @@ export function AnnouncementModal({
   );
 }
 
-/* 6. Support Modal (Telegram / WhatsApp floating controls) */
+/* 6. Real Support Modal (Persists Support Messages in Database) */
 interface SupportModalProps {
   channel: 'telegram' | 'whatsapp' | null;
+  paymentSettings?: PaymentSettings;
+  onSendMessage: (
+    channel: 'telegram' | 'whatsapp',
+    message: string
+  ) => Promise<boolean> | boolean;
   onClose: () => void;
 }
 
-export function SupportModal({ channel, onClose }: SupportModalProps) {
+export function SupportModal({
+  channel,
+  paymentSettings,
+  onSendMessage,
+  onClose,
+}: SupportModalProps) {
   const [sent, setSent] = useState(false);
+  const [sending, setSending] = useState(false);
   const [message, setMessage] = useState('');
 
   useEffect(() => {
     setSent(false);
+    setSending(false);
     setMessage('');
   }, [channel]);
 
   const isTelegram = channel === 'telegram';
+  const contactText = isTelegram
+    ? paymentSettings?.supportTelegram || '@Equinix_BD_Support'
+    : paymentSettings?.supportWhatsapp || 'অনলাইন সাপোর্ট টিকিট';
 
-  const handleSend = (e: FormEvent) => {
+  const handleSend = async (e: FormEvent) => {
     e.preventDefault();
-    if (!message.trim()) return;
-    setSent(true);
-    setMessage('');
+    if (!channel || !message.trim()) return;
+    setSending(true);
+    const ok = await onSendMessage(channel, message.trim());
+    setSending(false);
+    if (ok) {
+      setSent(true);
+      setMessage('');
+    }
   };
 
   return (
@@ -687,9 +932,7 @@ export function SupportModal({ channel, onClose }: SupportModalProps) {
               )}
             </div>
             <div>
-              <p className="font-semibold text-[#0f291a]">
-                {isTelegram ? '@Evergreen_BD_Support' : '+880 1700-000842'}
-              </p>
+              <p className="font-semibold text-[#0f291a]">{contactText}</p>
               <p className="text-xs text-[#54705e]">অফিশিয়াল কাস্টমার কেয়ার চ্যানেল</p>
             </div>
           </div>
@@ -699,15 +942,17 @@ export function SupportModal({ channel, onClose }: SupportModalProps) {
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             placeholder="আপনার প্রশ্ন বা সহায়তার বিবরণ লিখুন..."
+            disabled={sending}
             className="w-full rounded-xl border border-emerald-950/15 bg-[#f7fbf8] p-3.5 text-sm text-[#0f291a] focus:border-[#18b163] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#55ca3a]/25"
           />
 
           <button
             type="submit"
-            className="flex h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#15945b] text-sm font-bold text-white transition-colors hover:bg-[#117e4d]"
+            disabled={sending || !message.trim()}
+            className="flex h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#15945b] text-sm font-bold text-white transition-colors hover:bg-[#117e4d] disabled:opacity-70"
           >
             <Headphones className="h-4 w-4" />
-            <span>বার্তা পাঠান</span>
+            <span>{sending ? 'পাঠানো হচ্ছে...' : 'বার্তা পাঠান'}</span>
           </button>
         </form>
       )}

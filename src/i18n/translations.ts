@@ -42,6 +42,7 @@ export interface TranslationBundle {
     usernameExists: string;
     emailRequired: string;
     emailInvalid: string;
+    emailExists: string;
     passwordRequired: string;
     passwordMin: string;
     withdrawalRequired: string;
@@ -96,7 +97,7 @@ export interface TranslationBundle {
 
 export const translations: Record<Language, TranslationBundle> = {
   bn: {
-    brandName: 'সবুজ প্রান্তর',
+    brandName: 'Equinix',
     heroTitle: 'নিরাপদ ও নির্বিঘ্ন অ্যাকাউন্ট প্রবেশ',
     heroSubtitle:
       'দ্বি-স্তরীয় পাসওয়ার্ড ও উত্তোলন সুরক্ষার মাধ্যমে আপনার ব্যক্তিগত তথ্য এবং লেনদেন থাকুক সর্বদা নিরাপদ।',
@@ -138,6 +139,7 @@ export const translations: Record<Language, TranslationBundle> = {
       usernameExists: 'এই ইউজার নামটি ইতিমধ্যে ব্যবহৃত হয়েছে।',
       emailRequired: 'অনুগ্রহ করে ইমেইল ঠিকানা লিখুন।',
       emailInvalid: 'সঠিক ইমেইল ঠিকানা প্রদান করুন।',
+      emailExists: 'এই ইমেইল ঠিকানাটি ইতিমধ্যে নিবন্ধিত রয়েছে।',
       passwordRequired: 'অনুগ্রহ করে পাসওয়ার্ড লিখুন।',
       passwordMin: 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।',
       withdrawalRequired: 'অনুগ্রহ করে উত্তোলন পাসওয়ার্ড লিখুন।',
@@ -249,6 +251,7 @@ export const translations: Record<Language, TranslationBundle> = {
       usernameExists: 'This username is already registered.',
       emailRequired: 'Please enter your email address.',
       emailInvalid: 'Please enter a valid email address.',
+      emailExists: 'This email address is already registered.',
       passwordRequired: 'Please enter a password.',
       passwordMin: 'Password must be at least 6 characters.',
       withdrawalRequired: 'Please set a withdrawal password.',

@@ -167,7 +167,9 @@ export function MyBillView({
               <div className="space-y-4">
                 {withdrawals.map((record) => {
                   const isAuditDone = record.auditStatus === 'successful';
+                  const isAuditRejected = record.auditStatus === 'rejected';
                   const isDepositDone = record.accountStatus === 'deposit_successful';
+                  const isDepositRejected = record.accountStatus === 'rejected';
                   const isCopied = copiedId === record.id;
 
                   return (
@@ -178,10 +180,18 @@ export function MyBillView({
                       <div className="border-b border-[#edf3ee] px-5 py-3.5">
                         <h2
                           className={`text-[16px] font-bold ${
-                            isAuditDone ? 'text-[#10291a]' : 'text-[#b98114]'
+                            isAuditDone
+                              ? 'text-[#10291a]'
+                              : isAuditRejected
+                                ? 'text-rose-600'
+                                : 'text-[#b98114]'
                           }`}
                         >
-                          {isAuditDone ? 'অডিট সফল হয়েছে' : 'অডিট প্রক্রিয়াধীন'}
+                          {isAuditDone
+                            ? 'অডিট সফল হয়েছে'
+                            : isAuditRejected
+                              ? 'অনুরোধ বাতিল হয়েছে'
+                              : 'অডিট প্রক্রিয়াধীন'}
                         </h2>
                       </div>
 
@@ -216,10 +226,18 @@ export function MyBillView({
                         <dt className="shrink-0 font-semibold text-[#183322]">অ্যাকাউন্টের অবস্থা</dt>
                         <dd
                           className={`font-medium ${
-                            isDepositDone ? 'text-[#15945b]' : 'text-[#b98114]'
+                            isDepositDone
+                              ? 'text-[#15945b]'
+                              : isDepositRejected
+                                ? 'text-rose-600'
+                                : 'text-[#b98114]'
                           }`}
                         >
-                          {isDepositDone ? 'জমা সফল হয়েছে' : 'প্রক্রিয়াধীন'}
+                          {isDepositDone
+                            ? 'জমা সফল হয়েছে'
+                            : isDepositRejected
+                              ? 'রিফান্ড সম্পন্ন'
+                              : 'প্রক্রিয়াধীন'}
                         </dd>
                       </div>
 
@@ -271,6 +289,7 @@ export function MyBillView({
           <div className="space-y-4">
             {deposits.map((record) => {
               const isSuccess = record.status === 'successful';
+              const isRejected = record.status === 'rejected';
               const isCopied = copiedId === record.id;
 
               return (
@@ -281,10 +300,18 @@ export function MyBillView({
                   <div className="border-b border-[#edf3ee] px-5 py-3.5">
                     <h2
                       className={`text-[16px] font-bold tracking-tight ${
-                        isSuccess ? 'text-[#10291a]' : 'text-[#b98114]'
+                        isSuccess
+                          ? 'text-[#10291a]'
+                          : isRejected
+                            ? 'text-rose-600'
+                            : 'text-[#b98114]'
                       }`}
                     >
-                      {isSuccess ? 'আমানত সফল হয়েছে' : 'আমানত প্রক্রিয়াধীন'}
+                      {isSuccess
+                        ? 'আমানত সফল হয়েছে'
+                        : isRejected
+                          ? 'আমানত বাতিল হয়েছে'
+                          : 'আমানত প্রক্রিয়াধীন'}
                     </h2>
                   </div>
 
@@ -319,10 +346,18 @@ export function MyBillView({
                       <dt className="shrink-0 font-semibold text-[#183322]">অ্যাকাউন্টের অবস্থা</dt>
                       <dd
                         className={`font-medium ${
-                          isSuccess ? 'text-[#15945b]' : 'text-[#b98114]'
+                          isSuccess
+                            ? 'text-[#15945b]'
+                            : isRejected
+                              ? 'text-rose-600'
+                              : 'text-[#b98114]'
                         }`}
                       >
-                        {isSuccess ? 'জমা সফল হয়েছে' : 'প্রক্রিয়াধীন'}
+                        {isSuccess
+                          ? 'জমা সফল হয়েছে'
+                          : isRejected
+                            ? 'বাতিল হয়েছে'
+                            : 'প্রক্রিয়াধীন'}
                       </dd>
                     </div>
 
@@ -330,6 +365,15 @@ export function MyBillView({
                       <dt className="shrink-0 font-semibold text-[#183322]">পেমেন্ট মাধ্যম</dt>
                       <dd className="text-right font-normal text-[#677d70]">{record.method}</dd>
                     </div>
+
+                    {record.trxId && (
+                      <div className="flex items-center justify-between gap-4">
+                        <dt className="shrink-0 font-semibold text-[#183322]">TrxID</dt>
+                        <dd className="text-right font-mono font-medium text-[#677d70]">
+                          {record.trxId}
+                        </dd>
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-between gap-4">
                       <dt className="shrink-0 font-semibold text-[#183322]">জমা দেওয়ার সময়</dt>

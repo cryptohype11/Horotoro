@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   Award,
@@ -13,11 +13,14 @@ import {
   Home,
   KeyRound,
   Landmark,
+  Loader2,
   Lock,
   LogOut,
   Receipt,
+  RefreshCw,
   Settings,
   Share2,
+  ShieldCheck,
   Sparkles,
   Users,
 } from 'lucide-react';
@@ -25,41 +28,47 @@ import { UserAccount } from '../../types/auth';
 import { UserPortfolio } from '../../types/dashboard';
 import { formatCompactTaka, formatTaka } from '../../data/containerData';
 import {
+  adminDecideDepositInSupabase,
+  adminDecideRewardClaimInSupabase,
+  adminDecideWithdrawalInSupabase,
+  adminListRequestsFromSupabase,
+  adminUpdatePaymentSettingsInSupabase,
+  convertPointsInSupabase,
+  deriveReferralCode,
+  ensureInitialExtrasInSupabase,
+  fetchMyTeamFromSupabase,
   isSupabaseConfigured,
   loadExtrasFromSupabase,
-  saveExtrasToSupabase,
+  saveBankCardToSupabase,
+  sendBankEmailOtpInSupabase,
+  spinFortuneWheelInSupabase,
+  verifyBankEmailOtpInSupabase,
+  type AdminDepositRequest,
+  type AdminRewardClaimRequest,
+  type AdminWithdrawalRequest,
+  type PaymentSettings,
+  type RealTeamMember,
 } from '../../lib/supabase';
-import { MyTeamView, TEAM_DATA } from './MyTeamView';
+import {
+  type BankCardInfo,
+  type ProfileExtras,
+  type ProfileSheet,
+  VIP_TIERS,
+  getExtrasKey,
+  loadProfileExtras,
+} from '../../lib/profileExtras';
 
-export interface BankCardInfo {
-  provider: string;
-  accountName: string;
-  accountNumber: string;
-  email?: string;
-  boundAt?: string;
-}
+export type { BankCardInfo, ProfileSheet };
+export { loadProfileExtras };
 
-interface ProfileExtras {
-  points: number;
-  bankCard: BankCardInfo | null;
-  spinsUsedToday: number;
-  tier1SpinsUsed: number;
-}
-
-export type ProfileSheet =
-  | 'points'
-  | 'wheel'
-  | 'commission'
-  | 'friends'
-  | 'bank'
-  | 'about'
-  | 'download'
-  | 'settings'
-  | null;
+const MyTeamView = lazy(() =>
+  import('./MyTeamView').then((m) => ({ default: m.MyTeamView }))
+);
 
 interface UserProfileViewProps {
   account: UserAccount;
   portfolio: UserPortfolio;
+  paymentSettings?: PaymentSettings;
   requestedSheet?: ProfileSheet;
   onClearRequestedSheet?: () => void;
   onOpenRecharge: () => void;
@@ -67,6 +76,10 @@ interface UserProfileViewProps {
   onOpenBills: () => void;
   onOpenShare: () => void;
   onCreditBonus: (amount: number, title: string, subtitle?: string) => void;
+  onPortfolioUpdated?: (portfolio: UserPortfolio) => void;
+  onBankCardUpdated?: (card: BankCardInfo | null) => void;
+  onPaymentSettingsUpdated?: (settings: PaymentSettings) => void;
+  onRefreshRemotePortfolio?: () => Promise<void> | void;
   onUpdateWithdrawalPassword: (
     newWithdrawalPassword: string,
     currentLoginPassword: string
@@ -84,53 +97,13 @@ const WHEEL_PRIZES = [
   { label: '৫০ পয়েন্ট', amount: 0, points: 50, color: '#63b546' },
 ];
 
-function getExtrasKey(userId: string) {
-  return `ecovolt_profile_extras_v1_${userId}`;
-}
-
-function getBankResetFlagKey(userId: string) {
-  return `ecovolt_bank_reset_v3_${userId}`;
-}
-
-export function loadProfileExtras(userId: string): ProfileExtras {
-  try {
-    const raw = localStorage.getItem(getExtrasKey(userId));
-    const resetDone = localStorage.getItem(getBankResetFlagKey(userId)) === 'done';
-
-    if (!raw) {
-      if (!resetDone) {
-        localStorage.setItem(getBankResetFlagKey(userId), 'done');
-      }
-      return { points: 280, bankCard: null, spinsUsedToday: 0, tier1SpinsUsed: 0 };
-    }
-
-    const parsed = JSON.parse(raw) as Partial<ProfileExtras>;
-    let bankCard = parsed.bankCard ?? null;
-
-    if (!resetDone) {
-      bankCard = null;
-      localStorage.setItem(
-        getExtrasKey(userId),
-        JSON.stringify({
-          points: typeof parsed.points === 'number' ? parsed.points : 280,
-          bankCard: null,
-          spinsUsedToday: typeof parsed.spinsUsedToday === 'number' ? parsed.spinsUsedToday : 0,
-          tier1SpinsUsed: typeof parsed.tier1SpinsUsed === 'number' ? parsed.tier1SpinsUsed : 0,
-        })
-      );
-      localStorage.setItem(getBankResetFlagKey(userId), 'done');
-    }
-
-    return {
-      points: typeof parsed.points === 'number' ? parsed.points : 280,
-      bankCard,
-      spinsUsedToday: typeof parsed.spinsUsedToday === 'number' ? parsed.spinsUsedToday : 0,
-      tier1SpinsUsed: typeof parsed.tier1SpinsUsed === 'number' ? parsed.tier1SpinsUsed : 0,
-    };
-  } catch {
-    return { points: 280, bankCard: null, spinsUsedToday: 0, tier1SpinsUsed: 0 };
-  }
-}
+const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
+  bkashNumber: '',
+  nagadNumber: '',
+  rocketNumber: '',
+  supportTelegram: '@Equinix_BD_Support',
+  supportWhatsapp: '',
+};
 
 function deriveNumericId(seed: string): string {
   let hash = 24251026;
@@ -260,6 +233,7 @@ function MatteWheelGraphic({ rotation = 0, size = 96 }: { rotation?: number; siz
 export function UserProfileView({
   account,
   portfolio,
+  paymentSettings = DEFAULT_PAYMENT_SETTINGS,
   requestedSheet = null,
   onClearRequestedSheet,
   onOpenRecharge,
@@ -267,12 +241,17 @@ export function UserProfileView({
   onOpenBills,
   onOpenShare,
   onCreditBonus,
+  onPortfolioUpdated,
+  onBankCardUpdated,
+  onPaymentSettingsUpdated,
+  onRefreshRemotePortfolio,
   onUpdateWithdrawalPassword,
   onSubPageChange,
   onLogout,
 }: UserProfileViewProps) {
   const [extras, setExtras] = useState<ProfileExtras>(() => loadProfileExtras(account.id));
   const [activeSheet, setActiveSheet] = useState<ProfileSheet>(requestedSheet);
+  const [teamMembers, setTeamMembers] = useState<RealTeamMember[]>([]);
 
   useEffect(() => {
     if (!requestedSheet) return;
@@ -307,6 +286,7 @@ export function UserProfileView({
 
   // Points converter state
   const [pointsInput, setPointsInput] = useState('');
+  const [isConvertingPoints, setIsConvertingPoints] = useState(false);
   const [pointsFeedback, setPointsFeedback] = useState<{
     type: 'ok' | 'err';
     text: string;
@@ -318,10 +298,14 @@ export function UserProfileView({
   const [bankHolder, setBankHolder] = useState(extras.bankCard?.accountName ?? '');
   const [bankNumber, setBankNumber] = useState(extras.bankCard?.accountNumber ?? '');
   const [bankEmail, setBankEmail] = useState(account.email);
-  const [generatedOtp, setGeneratedOtp] = useState<string | null>(null);
+  const [otpSent, setOtpSent] = useState(false);
   const [otpInput, setOtpInput] = useState('');
   const [otpCooldown, setOtpCooldown] = useState(0);
+  const [isSendingOtp, setIsSendingOtp] = useState(false);
+  const [isSavingBank, setIsSavingBank] = useState(false);
   const [bankError, setBankError] = useState('');
+  const onBankCardUpdatedRef = useRef(onBankCardUpdated);
+  onBankCardUpdatedRef.current = onBankCardUpdated;
 
   // Settings / Withdrawal password state
   const [revealWithdrawal, setRevealWithdrawal] = useState(false);
@@ -333,11 +317,86 @@ export function UserProfileView({
     text: string;
   } | null>(null);
 
-  const hydratedExtrasUserRef = useRef<string | null>(null);
+  // Admin panel state
+  const [adminDeposits, setAdminDeposits] = useState<AdminDepositRequest[]>([]);
+  const [adminWithdrawals, setAdminWithdrawals] = useState<AdminWithdrawalRequest[]>([]);
+  const [adminRewards, setAdminRewards] = useState<AdminRewardClaimRequest[]>([]);
+  const [isLoadingAdmin, setIsLoadingAdmin] = useState(false);
+  const [adminBusyId, setAdminBusyId] = useState<string | null>(null);
+  const [adminFeedback, setAdminFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+  const [adminTab, setAdminTab] = useState<'deposits' | 'withdrawals' | 'rewards' | 'settings'>(
+    'deposits'
+  );
+  const [settingsForm, setSettingsForm] = useState<PaymentSettings>(paymentSettings);
+  const [isSavingAdminSettings, setIsSavingAdminSettings] = useState(false);
+  const [commissionQrUrl, setCommissionQrUrl] = useState('');
+  const [commissionLinkCopied, setCommissionLinkCopied] = useState(false);
+
+  const shareReferralCode = account.referralCode || deriveReferralCode(account.id);
+  const shareInviteLink =
+    typeof window !== 'undefined' && window.location
+      ? `${window.location.origin}${window.location.pathname}?invite=${encodeURIComponent(
+          shareReferralCode
+        )}`
+      : '';
+
+  useEffect(() => {
+    if (activeSheet !== 'commission' || !shareInviteLink) return;
+    let cancelled = false;
+    import('qrcode')
+      .then((QRCode) =>
+        QRCode.default.toDataURL(shareInviteLink, {
+          width: 260,
+          margin: 1,
+          color: { dark: '#0f291a', light: '#ffffff' },
+          errorCorrectionLevel: 'M',
+        })
+      )
+      .then((url) => {
+        if (!cancelled) setCommissionQrUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setCommissionQrUrl('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSheet, shareInviteLink]);
+
+  useEffect(() => {
+    setSettingsForm(paymentSettings);
+  }, [paymentSettings]);
+
+  const loadAdminData = useCallback(async () => {
+    if (!account.isAdmin || !isSupabaseConfigured) return;
+    setIsLoadingAdmin(true);
+    const res = await adminListRequestsFromSupabase();
+    if (res.ok) {
+      setAdminDeposits(res.deposits);
+      setAdminWithdrawals(res.withdrawals);
+      setAdminRewards(res.rewards);
+    }
+    setIsLoadingAdmin(false);
+  }, [account.isAdmin]);
+
+  useEffect(() => {
+    if (activeSheet === 'admin' && account.isAdmin) {
+      void loadAdminData();
+    }
+  }, [activeSheet, account.isAdmin, loadAdminData]);
+
+  useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setOtpCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [otpCooldown]);
 
   useEffect(() => {
     const nextExtras = loadProfileExtras(account.id);
-    hydratedExtrasUserRef.current = null;
     setExtras(nextExtras);
     if (nextExtras.bankCard) {
       setBankProvider(nextExtras.bankCard.provider);
@@ -349,13 +408,14 @@ export function UserProfileView({
       setBankNumber('');
     }
     setBankEmail(account.email);
-    setWalletMenuOpen(false);
-    setGeneratedOtp(null);
+    setOtpSent(false);
     setOtpInput('');
+    setOtpCooldown(0);
+    setWalletMenuOpen(false);
     setBankError('');
 
     if (!isSupabaseConfigured) {
-      hydratedExtrasUserRef.current = account.id;
+      setTeamMembers([]);
       return;
     }
 
@@ -371,6 +431,7 @@ export function UserProfileView({
             tier1SpinsUsed: remote.tier1SpinsUsed,
           };
           setExtras(mergedExtras);
+          onBankCardUpdatedRef.current?.(remote.bankCard);
           if (remote.bankCard) {
             setBankProvider(remote.bankCard.provider);
             setBankHolder(remote.bankCard.accountName);
@@ -382,15 +443,18 @@ export function UserProfileView({
             // Ignore quota errors
           }
         } else {
-          void saveExtrasToSupabase(account.id, nextExtras);
+          void ensureInitialExtrasInSupabase(account.id);
         }
-        hydratedExtrasUserRef.current = account.id;
       })
-      .catch(() => {
-        if (!cancelled) {
-          hydratedExtrasUserRef.current = account.id;
+      .catch(() => {});
+
+    fetchMyTeamFromSupabase()
+      .then((res) => {
+        if (!cancelled && res) {
+          setTeamMembers(res.members);
         }
-      });
+      })
+      .catch(() => {});
 
     return () => {
       cancelled = true;
@@ -398,50 +462,84 @@ export function UserProfileView({
   }, [account.id, account.email]);
 
   useEffect(() => {
-    if (otpCooldown <= 0) return;
-    const timer = window.setInterval(() => {
-      setOtpCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [otpCooldown]);
-
-  useEffect(() => {
     try {
       localStorage.setItem(getExtrasKey(account.id), JSON.stringify(extras));
     } catch {
       // Ignore quota errors
     }
-
-    if (!isSupabaseConfigured || hydratedExtrasUserRef.current !== account.id) {
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      void saveExtrasToSupabase(account.id, extras);
-    }, 350);
-
-    return () => window.clearTimeout(timer);
   }, [account.id, extras]);
 
   const numericId = useMemo(() => deriveNumericId(account.id + account.username), [account]);
 
-  const activeUnits = useMemo(
-    () => portfolio.activeRentals.reduce((sum, r) => sum + r.units, 0),
-    [portfolio.activeRentals]
+  const tier1ActiveCount = useMemo(
+    () => teamMembers.filter((m) => m.lv === 1 && m.active).length,
+    [teamMembers]
   );
 
-  const vipLevel = activeUnits >= 4 ? 'V2' : activeUnits >= 1 ? 'V1' : 'V0';
-  const levelShort = activeUnits >= 4 ? 'Lv2' : activeUnits >= 1 ? 'Lv1' : 'Lv0';
+  const vipRank = useMemo(() => {
+    let rank = 0;
+    for (let i = 0; i < VIP_TIERS.length; i++) {
+      if (tier1ActiveCount >= VIP_TIERS[i].goal) {
+        rank = i + 1;
+      }
+    }
+    return rank;
+  }, [tier1ActiveCount]);
+
+  const vipLevel = `V${vipRank}`;
+  const levelShort = `Lv${vipRank}`;
 
   const earnedWheelSpins = useMemo(
-    () => TEAM_DATA.members.filter((m) => m.lv === 1 && m.active && m.amount > 0).length,
-    []
+    () => teamMembers.filter((m) => m.lv === 1 && m.active && m.amount > 0).length,
+    [teamMembers]
   );
   const usedWheelSpins = extras.tier1SpinsUsed ?? 0;
   const remainingWheelSpins = Math.max(0, earnedWheelSpins - usedWheelSpins);
 
-  const handleSpinWheel = () => {
+  const referralProfitTotal = useMemo(
+    () =>
+      portfolio.bills
+        .filter((bill) => bill.type === 'dividend' && bill.title.includes('ভাগাভাগি'))
+        .reduce((sum, bill) => sum + bill.amount, 0),
+    [portfolio.bills]
+  );
+
+  const handleSpinWheel = async () => {
     if (isSpinning) return;
+
+    if (isSupabaseConfigured) {
+      setIsSpinning(true);
+      setSpinResult(null);
+
+      const res = await spinFortuneWheelInSupabase();
+      if (!res.ok || res.prizeIndex === undefined || !res.portfolio) {
+        setSpinResult(
+          res.error ??
+            'ভাগ্যের চাকা ঘুরাতে প্রথম লেভেলের (প্রথম অধিনস্তর) কোনো সদস্যের প্যাকেজ ক্রয় থাকতে হবে।'
+        );
+        setIsSpinning(false);
+        return;
+      }
+
+      const sliceAngle = 360 / WHEEL_PRIZES.length;
+      const targetOffset = 360 - (res.prizeIndex * sliceAngle + sliceAngle / 2);
+      const nextRotation = wheelRotation + 1440 + targetOffset - (wheelRotation % 360);
+      setWheelRotation(nextRotation);
+
+      window.setTimeout(() => {
+        setExtras((prev) => ({
+          ...prev,
+          points: res.points ?? prev.points,
+          spinsUsedToday: res.spinsUsedToday ?? prev.spinsUsedToday + 1,
+          tier1SpinsUsed: res.tier1SpinsUsed ?? (prev.tier1SpinsUsed ?? 0) + 1,
+        }));
+        onPortfolioUpdated?.(res.portfolio!);
+        setSpinResult(`অভিনন্দন! আপনি জিতেছেন ${res.label}`);
+        setIsSpinning(false);
+      }, 2650);
+      return;
+    }
+
     if (remainingWheelSpins <= 0) {
       setSpinResult(
         'ভাগ্যের চাকা ঘুরাতে প্রথম লেভেলের (প্রথম অধিনস্তর) কোনো সদস্যের প্যাকেজ ক্রয় থাকতে হবে।'
@@ -482,23 +580,39 @@ export function UserProfileView({
     return /^01[3-9]\d{8}$/.test(clean);
   };
 
-  const handleSendEmailOtp = () => {
-    if (extras.bankCard || otpCooldown > 0) return;
+  const handleSendEmailOtp = async () => {
+    if (extras.bankCard || otpCooldown > 0 || isSendingOtp) return;
     const trimmedEmail = bankEmail.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       setBankError('সঠিক ইমেইল ঠিকানা লিখুন।');
       return;
     }
-    const code = String(Math.floor(100000 + Math.random() * 900000));
-    setGeneratedOtp(code);
+    if (trimmedEmail.toLowerCase() !== account.email.trim().toLowerCase()) {
+      setBankError('অ্যাকাউন্টের নিবন্ধিত ইমেইল ঠিকানা ব্যবহার করুন।');
+      return;
+    }
+    if (!isSupabaseConfigured) {
+      setBankError('ইমেইল ওটিপি পাঠাতে সার্ভার সংযোগ প্রয়োজন।');
+      return;
+    }
+
+    setIsSendingOtp(true);
+    setBankError('');
+    const res = await sendBankEmailOtpInSupabase(trimmedEmail);
+    setIsSendingOtp(false);
+    if (!res.ok) {
+      setBankError(res.error ?? 'ইমেইলে ওটিপি পাঠানো যায়নি।');
+      return;
+    }
+
+    setOtpSent(true);
     setOtpInput('');
     setOtpCooldown(60);
-    setBankError('');
   };
 
-  const handleSaveBank = (e: FormEvent) => {
+  const handleSaveBank = async (e: FormEvent) => {
     e.preventDefault();
-    if (extras.bankCard) return;
+    if (extras.bankCard || isSavingBank) return;
 
     if (bankHolder.trim().length < 2) {
       setBankError('অ্যাকাউন্ট নাম লিখুন।');
@@ -521,12 +635,45 @@ export function UserProfileView({
       setBankError('সঠিক ইমেইল ঠিকানা লিখুন।');
       return;
     }
-    if (!generatedOtp) {
+    if (trimmedEmail.toLowerCase() !== account.email.trim().toLowerCase()) {
+      setBankError('অ্যাকাউন্টের নিবন্ধিত ইমেইল ঠিকানা ব্যবহার করুন।');
+      return;
+    }
+    if (!otpSent) {
       setBankError('প্রথমে ইমেইলে ওটিপি পাঠান।');
       return;
     }
-    if (otpInput.trim() !== generatedOtp) {
-      setBankError('সঠিক ৬ সংখ্যার ওটিপি কোড লিখুন।');
+    if (!/^\d{6,8}$/.test(otpInput.trim())) {
+      setBankError('আপনার ইমেইলে পাঠানো ৬ সংখ্যার ওটিপি কোড লিখুন।');
+      return;
+    }
+    if (!isSupabaseConfigured) {
+      setBankError('সার্ভার সংযোগ পাওয়া যায়নি।');
+      return;
+    }
+
+    setIsSavingBank(true);
+    setBankError('');
+
+    const verifyRes = await verifyBankEmailOtpInSupabase(trimmedEmail, otpInput.trim());
+    if (!verifyRes.ok) {
+      setIsSavingBank(false);
+      setBankError(verifyRes.error ?? 'ওটিপি কোডটি সঠিক নয়।');
+      return;
+    }
+
+    const newCard: BankCardInfo = {
+      provider: bankProvider,
+      accountName: bankHolder.trim(),
+      accountNumber: bankNumber.replace(/[\s-]/g, ''),
+      email: trimmedEmail,
+      boundAt: new Date().toISOString(),
+    };
+
+    const saved = await saveBankCardToSupabase(account.id, newCard);
+    setIsSavingBank(false);
+    if (!saved) {
+      setBankError('ব্যাংক কার্ড সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।');
       return;
     }
 
@@ -534,15 +681,11 @@ export function UserProfileView({
       if (prev.bankCard) return prev;
       return {
         ...prev,
-        bankCard: {
-          provider: bankProvider,
-          accountName: bankHolder.trim(),
-          accountNumber: bankNumber.replace(/[\s-]/g, ''),
-          email: trimmedEmail,
-          boundAt: new Date().toISOString(),
-        },
+        bankCard: newCard,
       };
     });
+    onBankCardUpdatedRef.current?.(newCard);
+    setOtpInput('');
     setWalletMenuOpen(false);
     setBankError('');
   };
@@ -568,8 +711,10 @@ export function UserProfileView({
   const parsedPointsToConvert = Number(pointsInput || '0');
   const convertedTakaAmount = Number(((parsedPointsToConvert / 1000) * 100).toFixed(2));
 
-  const handleConvertPoints = (e: FormEvent) => {
+  const handleConvertPoints = async (e: FormEvent) => {
     e.preventDefault();
+    if (isConvertingPoints) return;
+
     if (!Number.isFinite(parsedPointsToConvert) || parsedPointsToConvert <= 0) {
       setPointsFeedback({ type: 'err', text: 'কনভার্ট করার জন্য সঠিক পয়েন্ট সংখ্যা লিখুন।' });
       return;
@@ -580,6 +725,29 @@ export function UserProfileView({
     }
     if (parsedPointsToConvert > extras.points) {
       setPointsFeedback({ type: 'err', text: 'আপনার অ্যাকাউন্টে পর্যাপ্ত পয়েন্ট নেই।' });
+      return;
+    }
+
+    if (isSupabaseConfigured) {
+      setIsConvertingPoints(true);
+      const res = await convertPointsInSupabase(parsedPointsToConvert);
+      setIsConvertingPoints(false);
+      if (!res.ok || !res.portfolio) {
+        setPointsFeedback({ type: 'err', text: res.error ?? 'পয়েন্ট কনভার্ট করা যায়নি।' });
+        return;
+      }
+      setExtras((prev) => ({
+        ...prev,
+        points: res.points ?? Math.max(0, prev.points - parsedPointsToConvert),
+      }));
+      onPortfolioUpdated?.(res.portfolio);
+      setPointsInput('');
+      setPointsFeedback({
+        type: 'ok',
+        text: `${parsedPointsToConvert} পয়েন্ট থেকে ${formatCompactTaka(
+          res.taka ?? convertedTakaAmount
+        )} আপনার ব্যালেন্সে যোগ হয়েছে।`,
+      });
       return;
     }
 
@@ -644,7 +812,111 @@ export function UserProfileView({
     setSecurityFeedback({ type: 'ok', text: 'উত্তোলন পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে।' });
   };
 
+  const handleAdminDecideDeposit = async (id: string, action: 'approve' | 'reject') => {
+    if (adminBusyId) return;
+    setAdminBusyId(id);
+    setAdminFeedback(null);
+    const res = await adminDecideDepositInSupabase(id, action);
+    setAdminBusyId(null);
+    if (!res.ok) {
+      setAdminFeedback({ type: 'err', text: res.error ?? 'রিচার্জ আপডেট করা যায়নি।' });
+      return;
+    }
+    setAdminFeedback({
+      type: 'ok',
+      text: action === 'approve' ? 'রিচার্জ অনুমোদন ও ব্যালেন্স যোগ হয়েছে।' : 'রিচার্জ বাতিল করা হয়েছে।',
+    });
+    await loadAdminData();
+    await onRefreshRemotePortfolio?.();
+  };
+
+  const handleAdminDecideWithdrawal = async (id: string, action: 'approve' | 'reject') => {
+    if (adminBusyId) return;
+    setAdminBusyId(id);
+    setAdminFeedback(null);
+    const res = await adminDecideWithdrawalInSupabase(id, action);
+    setAdminBusyId(null);
+    if (!res.ok) {
+      setAdminFeedback({ type: 'err', text: res.error ?? 'উত্তোলন আপডেট করা যায়নি।' });
+      return;
+    }
+    setAdminFeedback({
+      type: 'ok',
+      text:
+        action === 'approve'
+          ? 'উত্তোলন অনুমোদন সম্পন্ন হয়েছে।'
+          : 'উত্তোলন বাতিল ও ব্যালেন্স রিফান্ড হয়েছে।',
+    });
+    await loadAdminData();
+    await onRefreshRemotePortfolio?.();
+  };
+
+  const handleSaveAdminSettings = async (e: FormEvent) => {
+    e.preventDefault();
+    if (isSavingAdminSettings) return;
+    setIsSavingAdminSettings(true);
+    setAdminFeedback(null);
+    const cleanSettings: PaymentSettings = {
+      bkashNumber: settingsForm.bkashNumber.trim(),
+      nagadNumber: settingsForm.nagadNumber.trim(),
+      rocketNumber: settingsForm.rocketNumber.trim(),
+      supportTelegram: settingsForm.supportTelegram.trim(),
+      supportWhatsapp: settingsForm.supportWhatsapp.trim(),
+    };
+    const res = await adminUpdatePaymentSettingsInSupabase(cleanSettings);
+    setIsSavingAdminSettings(false);
+    if (!res.ok) {
+      setAdminFeedback({ type: 'err', text: res.error ?? 'পেমেন্ট নম্বর সেভ করা যায়নি।' });
+      return;
+    }
+    onPaymentSettingsUpdated?.(cleanSettings);
+    setAdminFeedback({ type: 'ok', text: 'পেমেন্ট ও সাপোর্ট নম্বর সফলভাবে সংরক্ষিত হয়েছে।' });
+  };
+
+  const handleAdminDecideReward = async (id: string, action: 'approve' | 'reject') => {
+    if (adminBusyId) return;
+    setAdminBusyId(id);
+    setAdminFeedback(null);
+    const res = await adminDecideRewardClaimInSupabase(id, action);
+    setAdminBusyId(null);
+    if (!res.ok) {
+      setAdminFeedback({ type: 'err', text: res.error ?? 'আবেদন আপডেট করা যায়নি।' });
+      return;
+    }
+    setAdminFeedback({
+      type: 'ok',
+      text:
+        action === 'approve'
+          ? 'বেতন/পুরস্কার অনুমোদন করে ব্যালেন্সে পাঠানো হয়েছে।'
+          : 'বেতন/পুরস্কারের আবেদন বাতিল করা হয়েছে।',
+    });
+    await loadAdminData();
+    await onRefreshRemotePortfolio?.();
+  };
+
+  const pendingDepositCount = adminDeposits.filter((d) => d.status === 'pending').length;
+  const pendingWithdrawalCount = adminWithdrawals.filter((w) => w.auditStatus === 'pending').length;
+  const pendingRewardCount = adminRewards.filter((r) => r.status === 'pending').length;
+  const totalAdminPending = pendingDepositCount + pendingWithdrawalCount + pendingRewardCount;
+
   const menuRows = [
+    ...(account.isAdmin
+      ? [
+          {
+            id: 'admin',
+            label: 'অ্যাডমিন প্যানেল',
+            icon: ShieldCheck,
+            value:
+              totalAdminPending > 0
+                ? `${totalAdminPending} টি পেন্ডিং`
+                : 'রিচার্জ, উত্তোলন ও বেতন',
+            onClick: () => {
+              setAdminFeedback(null);
+              setActiveSheet('admin');
+            },
+          },
+        ]
+      : []),
     {
       id: 'bill',
       label: 'আমার বিল',
@@ -670,6 +942,7 @@ export function UserProfileView({
       value: extras.bankCard ? `${extras.bankCard.provider} · সংরক্ষিত` : undefined,
       onClick: () => {
         setBankError('');
+        setOtpInput('');
         setActiveSheet('bank');
       },
     },
@@ -690,175 +963,175 @@ export function UserProfileView({
   if (activeSheet === null) {
     return (
       <div className="mx-auto w-full max-w-2xl pb-4">
-        {/* Unified Borderless Profile Surface */}
         <div className="overflow-hidden bg-white sm:rounded-[22px]">
-        {/* Top Matte Emerald Header (No borders, no glossy glare) */}
-        <div className="relative bg-[#158f58] px-5 pb-12 pt-5 text-white sm:px-7">
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => setActiveSheet('settings')}
-              aria-label="অ্যাকাউন্ট সেটিংস"
-              className="flex h-[40px] w-[40px] cursor-pointer items-center justify-center rounded-full text-white/90 transition-colors hover:bg-white/10"
-            >
-              <Settings className="h-[22px] w-[22px]" strokeWidth={1.85} />
-            </button>
-          </div>
+          <div className="relative bg-[#158f58] px-5 pb-12 pt-5 text-white sm:px-7">
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setActiveSheet('settings')}
+                aria-label="অ্যাকাউন্ট সেটিংস"
+                className="flex h-[40px] w-[40px] cursor-pointer items-center justify-center rounded-full text-white/90 transition-colors hover:bg-white/10"
+              >
+                <Settings className="h-[22px] w-[22px]" strokeWidth={1.85} />
+              </button>
+            </div>
 
-          <div className="mt-1 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
-              {/* Clean Matte Avatar with Quiet Level Marker */}
-              <div className="relative shrink-0">
-                <div className="flex h-[68px] w-[68px] items-center justify-center rounded-full bg-[#e8f6ec] text-[26px] font-bold text-[#146e44]">
-                  {account.username.charAt(0).toUpperCase()}
+            <div className="mt-1 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div className="relative shrink-0">
+                  <div className="flex h-[68px] w-[68px] items-center justify-center rounded-full bg-[#e8f6ec] text-[26px] font-bold text-[#146e44]">
+                    {account.username.charAt(0).toUpperCase()}
+                  </div>
+                  <span className="absolute -bottom-0.5 -right-0.5 flex h-[24px] min-w-[28px] items-center justify-center rounded-full bg-[#124029] px-1.5 text-[11px] font-semibold text-[#e6f5c9]">
+                    {levelShort}
+                  </span>
                 </div>
-                <span className="absolute -bottom-0.5 -right-0.5 flex h-[24px] min-w-[28px] items-center justify-center rounded-full bg-[#124029] px-1.5 text-[11px] font-semibold text-[#e6f5c9]">
-                  {levelShort}
-                </span>
+
+                <div className="min-w-0">
+                  <p className="text-[20px] font-bold leading-tight tracking-tight text-white tabular-nums">
+                    ID:{numericId}
+                  </p>
+                  <p className="mt-1 truncate text-[13.5px] font-medium text-white/90">
+                    {account.username}
+                  </p>
+                  <p className="truncate text-[12px] text-white/75">
+                    {maskEmailOrName(account.email)}
+                  </p>
+                </div>
               </div>
 
-              <div className="min-w-0">
-                <p className="text-[20px] font-bold leading-tight tracking-tight text-white tabular-nums">
-                  ID:{numericId}
-                </p>
-                <p className="mt-1 truncate text-[13.5px] font-medium text-white/90">
-                  {account.username}
-                </p>
-                <p className="truncate text-[12px] text-white/75">
-                  {maskEmailOrName(account.email)}
-                </p>
-              </div>
-            </div>
-
-            {/* Clickable Warm-Gold Points Pill (Same style & colors as Profile Balance Pill) */}
-            <button
-              type="button"
-              onClick={() => {
-                setPointsInput('');
-                setPointsFeedback(null);
-                setActiveSheet('points');
-              }}
-              className="flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[#e8d15c] px-3.5 py-1.5 text-[13px] leading-normal text-[#15301d] whitespace-nowrap transition-colors hover:bg-[#dec54b] active:scale-[0.98]"
-            >
-              <span className="font-semibold">পয়েন্ট:</span>
-              <span className="font-bold tabular-nums">{extras.points}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Overlapping Matte Forest Level & Balance Strip */}
-        <div className="relative z-10 -mt-7 px-4 sm:px-6">
-          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-t-[18px] bg-[#163826] px-4 py-3 text-white">
-            <div className="flex items-center gap-2 whitespace-nowrap">
-              <Gem className="h-4 w-4 shrink-0 text-[#c7e055]" strokeWidth={1.9} />
-              <span className="text-[13.5px] font-medium leading-normal text-white/95">
-                লেভেল: <strong className="font-bold text-[#d7ee6e]">{vipLevel}</strong>
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 rounded-full bg-[#e8d15c] px-3.5 py-1.5 text-[13px] leading-normal text-[#15301d] whitespace-nowrap">
-              <span className="font-semibold">একাউন্ট ব্যালেন্স:</span>
-              <span className="font-bold tabular-nums">{formatTaka(portfolio.balance)}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Clean White Body — Zero Borders, Matte Buttons, Fresh Typography */}
-        <div className="bg-white px-4 pb-2 pt-5 sm:px-6">
-          {/* Two Primary Matte Action Buttons: রিচার্জ & নগদ উত্তোলন */}
-          <div className="grid grid-cols-2 gap-3.5">
-            <button
-              type="button"
-              onClick={onOpenRecharge}
-              className="h-[46px] cursor-pointer rounded-full bg-[#15945b] text-[15.5px] font-bold text-white transition-colors hover:bg-[#117e4d] active:scale-[0.985]"
-            >
-              রিচার্জ
-            </button>
-            <button
-              type="button"
-              onClick={onOpenWithdraw}
-              className="h-[46px] cursor-pointer rounded-full bg-[#dba41d] text-[15.5px] font-bold text-white transition-colors hover:bg-[#c59216] active:scale-[0.985]"
-            >
-              নগদ উত্তোলন
-            </button>
-          </div>
-
-          {/* Sharing Rewards / Wheel of Fortune Banner (Adapted to Site's Matte Emerald & Warm Gold) */}
-          <div className="mt-5 flex items-center justify-between gap-4 overflow-hidden rounded-[18px] bg-[#eaf5ec] px-4 py-4 sm:px-5">
-            <MatteWheelGraphic size={92} />
-
-            <div className="flex-1 text-right">
-              <p className="text-[12px] font-semibold text-[#13824f]">শেয়ারিং রিওয়ার্ডস</p>
-              <h2 className="mt-0.5 text-[20px] font-bold leading-snug tracking-tight text-[#123320]">
-                ভাগ্যের চাকা
-              </h2>
               <button
                 type="button"
                 onClick={() => {
-                  setSpinResult(null);
-                  setActiveSheet('wheel');
+                  setPointsInput('');
+                  setPointsFeedback(null);
+                  setActiveSheet('points');
                 }}
-                className="mt-3 inline-flex h-[36px] cursor-pointer items-center justify-center rounded-full bg-[#e0b22a] px-5 text-[13px] font-bold text-[#142c1c] transition-colors hover:bg-[#cfa21e]"
+                className="flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[#e8d15c] px-3.5 py-1.5 text-[13px] leading-normal text-[#15301d] whitespace-nowrap transition-colors hover:bg-[#dec54b] active:scale-[0.98]"
               >
-                অংশগ্রহণ করুন
+                <span className="font-semibold">পয়েন্ট:</span>
+                <span className="font-bold tabular-nums">{extras.points}</span>
               </button>
             </div>
           </div>
 
-          {/* Clean Borderless Menu List (Matching Screenshot Items) */}
-          <div className="mt-4 divide-y divide-[#edf3ee]">
-            {menuRows.map((row) => {
-              const Icon = row.icon;
-              return (
-                <button
-                  key={row.id}
-                  type="button"
-                  onClick={row.onClick}
-                  className="flex min-h-[54px] w-full cursor-pointer items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-[#f7fbf8]"
-                >
-                  <div className="flex items-center gap-3.5">
-                    <Icon
-                      className="h-[20px] w-[20px] shrink-0 text-[#14945a]"
-                      strokeWidth={1.9}
-                      aria-hidden="true"
-                    />
-                    <span className="text-[15.5px] font-medium text-[#1b3424]">{row.label}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {row.value && (
-                      <span className="text-xs font-medium text-[#14945a]">{row.value}</span>
-                    )}
-                    <ChevronRight className="h-4.5 w-4.5 text-[#8ea597]" aria-hidden="true" />
-                  </div>
-                </button>
-              );
-            })}
-
-            {/* Clean Quiet Logout Row */}
-            <button
-              type="button"
-              onClick={onLogout}
-              className="flex min-h-[54px] w-full cursor-pointer items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-[#fdf6f6]"
-            >
-              <div className="flex items-center gap-3.5">
-                <LogOut
-                  className="h-[20px] w-[20px] shrink-0 text-[#c94a4a]"
-                  strokeWidth={1.9}
-                  aria-hidden="true"
-                />
-                <span className="text-[15.5px] font-medium text-[#b53e3e]">লগআউট</span>
+          <div className="relative z-10 -mt-7 px-4 sm:px-6">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-t-[18px] bg-[#163826] px-4 py-3 text-white">
+              <div className="flex items-center gap-2 whitespace-nowrap">
+                <Gem className="h-4 w-4 shrink-0 text-[#c7e055]" strokeWidth={1.9} />
+                <span className="text-[13.5px] font-medium leading-normal text-white/95">
+                  লেভেল: <strong className="font-bold text-[#d7ee6e]">{vipLevel}</strong>
+                </span>
               </div>
-              <ChevronRight className="h-4.5 w-4.5 text-[#cfa0a0]" aria-hidden="true" />
-            </button>
+
+              <div className="flex items-center gap-1.5 rounded-full bg-[#e8d15c] px-3.5 py-1.5 text-[13px] leading-normal text-[#15301d] whitespace-nowrap">
+                <span className="font-semibold">একাউন্ট ব্যালেন্স:</span>
+                <span className="font-bold tabular-nums">{formatTaka(portfolio.balance)}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white px-4 pb-2 pt-5 sm:px-6">
+            <div className="grid grid-cols-2 gap-3.5">
+              <button
+                type="button"
+                onClick={onOpenRecharge}
+                className="h-[46px] cursor-pointer rounded-full bg-[#15945b] text-[15.5px] font-bold text-white transition-colors hover:bg-[#117e4d] active:scale-[0.985]"
+              >
+                রিচার্জ
+              </button>
+              <button
+                type="button"
+                onClick={onOpenWithdraw}
+                className="h-[46px] cursor-pointer rounded-full bg-[#dba41d] text-[15.5px] font-bold text-white transition-colors hover:bg-[#c59216] active:scale-[0.985]"
+              >
+                নগদ উত্তোলন
+              </button>
+            </div>
+
+            <div className="mt-5 flex items-center justify-between gap-4 overflow-hidden rounded-[18px] bg-[#eaf5ec] px-4 py-4 sm:px-5">
+              <MatteWheelGraphic size={92} />
+
+              <div className="flex-1 text-right">
+                <p className="text-[12px] font-semibold text-[#13824f]">শেয়ারিং রিওয়ার্ডস</p>
+                <h2 className="mt-0.5 text-[20px] font-bold leading-snug tracking-tight text-[#123320]">
+                  ভাগ্যের চাকা
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSpinResult(null);
+                    setActiveSheet('wheel');
+                  }}
+                  className="mt-3 inline-flex h-[36px] cursor-pointer items-center justify-center rounded-full bg-[#e0b22a] px-5 text-[13px] font-bold text-[#142c1c] transition-colors hover:bg-[#cfa21e]"
+                >
+                  অংশগ্রহণ করুন
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 divide-y divide-[#edf3ee]">
+              {menuRows.map((row) => {
+                const Icon = row.icon;
+                return (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={row.onClick}
+                    className="flex min-h-[54px] w-full cursor-pointer items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-[#f7fbf8]"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <Icon
+                        className="h-[20px] w-[20px] shrink-0 text-[#14945a]"
+                        strokeWidth={1.9}
+                        aria-hidden="true"
+                      />
+                      <span className="text-[15.5px] font-medium text-[#1b3424]">{row.label}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {row.value && (
+                        <span className="text-xs font-medium text-[#14945a]">{row.value}</span>
+                      )}
+                      <ChevronRight className="h-4.5 w-4.5 text-[#8ea597]" aria-hidden="true" />
+                    </div>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={onLogout}
+                className="flex min-h-[54px] w-full cursor-pointer items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-[#fdf6f6]"
+              >
+                <div className="flex items-center gap-3.5">
+                  <LogOut
+                    className="h-[20px] w-[20px] shrink-0 text-[#c94a4a]"
+                    strokeWidth={1.9}
+                    aria-hidden="true"
+                  />
+                  <span className="text-[15.5px] font-medium text-[#b53e3e]">লগআউট</span>
+                </div>
+                <ChevronRight className="h-4.5 w-4.5 text-[#cfa0a0]" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
     );
   }
 
   if (activeSheet === 'friends') {
-    return <MyTeamView account={account} onClose={() => setActiveSheet(null)} />;
+    return (
+      <Suspense
+        fallback={
+          <div className="flex min-h-screen w-full items-center justify-center bg-[#f5f6f8]">
+            <Loader2 className="h-6 w-6 animate-spin text-[#178a5a]" aria-hidden="true" />
+          </div>
+        }
+      >
+        <MyTeamView account={account} onClose={() => setActiveSheet(null)} />
+      </Suspense>
+    );
   }
 
   if (activeSheet === 'points') {
@@ -866,7 +1139,6 @@ export function UserProfileView({
       <div className="min-h-screen w-full bg-[#f3f8f4] text-[#10291a]">
         <div className="mx-auto w-full max-w-2xl pb-8 sm:pt-4">
           <div className="overflow-hidden bg-white sm:rounded-[22px]">
-            {/* Top Matte Emerald Header (Identical to Profile) */}
             <div className="bg-[#158f58] px-4 pb-11 pt-3 text-white sm:px-6">
               <div className="relative flex h-[44px] items-center justify-center">
                 <button
@@ -895,7 +1167,6 @@ export function UserProfileView({
               </div>
             </div>
 
-            {/* Overlapping Matte Forest Strip (Identical to Profile) */}
             <div className="relative z-10 -mt-6 px-4 sm:px-6">
               <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-t-[18px] bg-[#163826] px-4 py-3 text-white">
                 <div className="flex items-center gap-2 whitespace-nowrap">
@@ -912,9 +1183,7 @@ export function UserProfileView({
               </div>
             </div>
 
-            {/* Clean White Converter Body */}
             <form onSubmit={handleConvertPoints} className="space-y-4 bg-white px-4 pb-6 pt-5 sm:px-6">
-              {/* Top Box: Enter Points */}
               <div className="rounded-[18px] bg-[#f4f8f5] p-4">
                 <div className="flex items-center justify-between gap-2">
                   <label
@@ -952,14 +1221,12 @@ export function UserProfileView({
                 </div>
               </div>
 
-              {/* Conversion Arrow Indicator */}
               <div className="flex justify-center">
                 <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#163826] text-[#d7ee6e]">
                   <ArrowDown className="h-4.5 w-4.5" strokeWidth={2.2} />
                 </span>
               </div>
 
-              {/* Bottom Box: Converted Taka Preview */}
               <div className="rounded-[18px] bg-[#eaf5ec] p-4">
                 <p className="text-[13.5px] font-semibold text-[#13824f]">টাকায় কনভার্ট (৳)</p>
                 <p className="mt-1.5 text-[28px] font-bold tabular-nums text-[#10291a]">
@@ -982,9 +1249,10 @@ export function UserProfileView({
 
               <button
                 type="submit"
-                className="h-[46px] w-full cursor-pointer rounded-full bg-[#15945b] text-[15.5px] font-bold text-white transition-colors hover:bg-[#117e4d] active:scale-[0.985]"
+                disabled={isConvertingPoints}
+                className="h-[46px] w-full cursor-pointer rounded-full bg-[#15945b] text-[15.5px] font-bold text-white transition-colors hover:bg-[#117e4d] active:scale-[0.985] disabled:opacity-65"
               >
-                টাকায় কনভার্ট করুন
+                {isConvertingPoints ? 'কনভার্ট হচ্ছে...' : 'টাকায় কনভার্ট করুন'}
               </button>
             </form>
           </div>
@@ -1074,7 +1342,7 @@ export function UserProfileView({
             <div>
               <p className="text-xs text-[#5d7767]">মোট ভাগাভাগি মুনাফা</p>
               <p className="mt-1 text-xl font-bold tabular-nums text-[#128953]">
-                {formatTaka(0)}
+                {formatTaka(referralProfitTotal)}
               </p>
             </div>
             <div>
@@ -1085,8 +1353,58 @@ export function UserProfileView({
 
           <p className="text-sm leading-relaxed text-[#4f6a5a]">
             আপনার ব্যক্তিগত আমন্ত্রণ লিংক বন্ধুদের সাথে শেয়ার করুন। প্রথম স্তরের বন্ধুদের প্রতিটি
-            কন্টেইনার ইউনিট ভাড়ায় ৮% সরাসরি ভাগাভাগি মুনাফা আপনার ব্যালেন্সে যোগ হবে।
+            সার্ভার ও ফ্যাসিলিটি প্যাকেজ ভাড়ায় ৮% সরাসরি ভাগাভাগি মুনাফা আপনার ব্যালেন্সে যোগ হবে।
           </p>
+
+          <div className="rounded-2xl border border-emerald-950/10 bg-[#f6fbf8] p-4 text-center">
+            <div className="mx-auto mb-3 flex h-[164px] w-[164px] items-center justify-center rounded-2xl border border-emerald-950/10 bg-white p-2 shadow-xs">
+              {commissionQrUrl ? (
+                <img
+                  src={commissionQrUrl}
+                  alt="আমন্ত্রণ QR কোড"
+                  width={148}
+                  height={148}
+                  className="h-[148px] w-[148px]"
+                />
+              ) : (
+                <Loader2 className="h-6 w-6 animate-spin text-[#15945b]" aria-hidden="true" />
+              )}
+            </div>
+            <p className="text-xs text-[#5d7767]">রেফার কোড</p>
+            <p className="mt-0.5 font-mono text-lg font-bold tracking-widest text-[#10291a]">
+              {shareReferralCode}
+            </p>
+            {commissionQrUrl && (
+              <a
+                href={commissionQrUrl}
+                download={`equinix-qr-${shareReferralCode}.png`}
+                className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[#0d7a47] hover:underline"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>QR কোড সেভ করুন</span>
+              </a>
+            )}
+            <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-950/10 bg-white p-1.5 pl-3">
+              <span className="flex-1 truncate text-left text-xs font-medium text-[#3b5745]">
+                {shareInviteLink}
+              </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(shareInviteLink);
+                  } catch {
+                    // Fallback ignored
+                  }
+                  setCommissionLinkCopied(true);
+                  window.setTimeout(() => setCommissionLinkCopied(false), 2000);
+                }}
+                className="h-[34px] shrink-0 cursor-pointer rounded-lg bg-[#15945b] px-3 text-xs font-bold text-white hover:bg-[#117e4d]"
+              >
+                {commissionLinkCopied ? 'কপি হয়েছে' : 'লিংক কপি'}
+              </button>
+            </div>
+          </div>
 
           <button
             type="button"
@@ -1151,7 +1469,6 @@ export function UserProfileView({
         ) : (
           <form onSubmit={handleSaveBank} className="space-y-4">
             <div className="divide-y divide-[#eef3ef]">
-              {/* Row 1: অ্যাকাউন্ট নাম */}
               <div className="py-3">
                 <label className="block text-[12.5px] font-medium text-[#5c7566]">
                   অ্যাকাউন্ট নাম
@@ -1168,7 +1485,6 @@ export function UserProfileView({
                 />
               </div>
 
-              {/* Row 2: অ্যাকাউন্ট নাম্বার */}
               <div className="py-3">
                 <label className="block text-[12.5px] font-medium text-[#5c7566]">
                   অ্যাকাউন্ট নাম্বার
@@ -1185,7 +1501,6 @@ export function UserProfileView({
                 />
               </div>
 
-              {/* Row 3: ওয়ালেট যাচাই করুন (ক্লিক করলে নিচে বিকাশ/নগদ দেখাবে) */}
               <div className="py-3">
                 <button
                   type="button"
@@ -1237,7 +1552,6 @@ export function UserProfileView({
                 )}
               </div>
 
-              {/* Row 4: ইমেইল */}
               <div className="py-3">
                 <label className="block text-[12.5px] font-medium text-[#5c7566]">ইমেইল</label>
                 <div className="mt-1 flex items-center justify-between gap-3">
@@ -1246,7 +1560,7 @@ export function UserProfileView({
                     value={bankEmail}
                     onChange={(e) => {
                       setBankEmail(e.target.value);
-                      setGeneratedOtp(null);
+                      setOtpSent(false);
                       setOtpInput('');
                       if (bankError) setBankError('');
                     }}
@@ -1255,41 +1569,43 @@ export function UserProfileView({
                   />
                   <button
                     type="button"
-                    disabled={otpCooldown > 0}
-                    onClick={handleSendEmailOtp}
+                    disabled={otpCooldown > 0 || isSendingOtp}
+                    onClick={() => void handleSendEmailOtp()}
                     className={`shrink-0 cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                      otpCooldown > 0
+                      otpCooldown > 0 || isSendingOtp
                         ? 'cursor-not-allowed bg-[#edf3ef] text-[#6d8776]'
                         : 'bg-[#e7f5ed] text-[#0d7a47] hover:bg-[#d9efe2]'
                     }`}
                   >
-                    {otpCooldown > 0 ? `${otpCooldown} সে.` : 'ওটিপি পাঠান'}
+                    {isSendingOtp
+                      ? 'Sending...'
+                      : otpCooldown > 0
+                        ? `${otpCooldown}s`
+                        : 'Send OTP'}
                   </button>
                 </div>
 
-                {generatedOtp && (
-                  <p className="mt-1.5 text-xs text-[#0d7a47]">
-                    আপনার ইমেইলে কোড পাঠানো হয়েছে:{' '}
-                    <span className="font-mono font-bold tracking-wider">{generatedOtp}</span>
+                {otpSent && (
+                  <p className="mt-1.5 text-xs font-medium text-[#0d7a47]">
+                    আপনার ইমেইলে ভেরিফিকেশন কোড পাঠানো হয়েছে। ইনবক্স বা স্প্যাম ফোল্ডার চেক করুন।
                   </p>
                 )}
               </div>
 
-              {/* Row 5: নিচে OTP সিস্টেম */}
               <div className="py-3">
                 <label className="block text-[12.5px] font-medium text-[#5c7566]">
-                  ওটিপি (OTP)
+                  ইমেইল ওটিপি (OTP)
                 </label>
                 <input
                   type="text"
                   inputMode="numeric"
-                  maxLength={6}
+                  maxLength={8}
                   value={otpInput}
                   onChange={(e) => {
-                    setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 8));
                     if (bankError) setBankError('');
                   }}
-                  placeholder="৬ সংখ্যার ওটিপি লিখুন"
+                  placeholder="ইমেইলে প্রাপ্ত ওটিপি কোড লিখুন"
                   className="mt-1 w-full bg-transparent py-1 font-mono text-[15px] tracking-widest tabular-nums text-[#10291a] placeholder:font-sans placeholder:tracking-normal placeholder:text-[#9cb0a3] focus:outline-none"
                 />
               </div>
@@ -1299,13 +1615,387 @@ export function UserProfileView({
 
             <button
               type="submit"
-              className="h-[46px] w-full cursor-pointer rounded-full bg-[#15945b] text-[15px] font-semibold text-white transition-colors hover:bg-[#117e4d]"
+              disabled={isSavingBank}
+              className="h-[46px] w-full cursor-pointer rounded-full bg-[#15945b] text-[15px] font-semibold text-white transition-colors hover:bg-[#117e4d] disabled:opacity-65"
             >
-              সংরক্ষণ করুন
+              {isSavingBank ? 'সংরক্ষণ হচ্ছে...' : 'সংরক্ষণ করুন'}
             </button>
           </form>
         )}
       </CleanSheet>
+
+      {/* SHEET: Admin Panel */}
+      {account.isAdmin && (
+        <CleanSheet
+          open={activeSheet === 'admin'}
+          onClose={() => setActiveSheet(null)}
+          title="অ্যাডমিন প্যানেল"
+          subtitle="রিচার্জ অনুমোদন, উত্তোলন অনুমোদন ও পেমেন্ট নম্বর পরিচালনা করুন"
+        >
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAdminTab('deposits')}
+                  className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                    adminTab === 'deposits'
+                      ? 'bg-[#15945b] text-white'
+                      : 'bg-[#eef6f0] text-[#285038] hover:bg-[#e1efe6]'
+                  }`}
+                >
+                  রিচার্জ ({pendingDepositCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminTab('withdrawals')}
+                  className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                    adminTab === 'withdrawals'
+                      ? 'bg-[#15945b] text-white'
+                      : 'bg-[#eef6f0] text-[#285038] hover:bg-[#e1efe6]'
+                  }`}
+                >
+                  উত্তোলন ({pendingWithdrawalCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminTab('rewards')}
+                  className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                    adminTab === 'rewards'
+                      ? 'bg-[#15945b] text-white'
+                      : 'bg-[#eef6f0] text-[#285038] hover:bg-[#e1efe6]'
+                  }`}
+                >
+                  বেতন ও বোনাস ({pendingRewardCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminTab('settings')}
+                  className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                    adminTab === 'settings'
+                      ? 'bg-[#15945b] text-white'
+                      : 'bg-[#eef6f0] text-[#285038] hover:bg-[#e1efe6]'
+                  }`}
+                >
+                  নম্বর সেটিংস
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void loadAdminData()}
+                disabled={isLoadingAdmin}
+                aria-label="তালিকা রিফ্রেশ করুন"
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-[#f0f7f2] text-[#147d4d] hover:bg-[#e3f1e7]"
+              >
+                <RefreshCw className={`h-4 w-4 ${isLoadingAdmin ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+
+            {adminFeedback && (
+              <p
+                className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold ${
+                  adminFeedback.type === 'ok'
+                    ? 'bg-[#eef8f0] text-[#117e4d]'
+                    : 'bg-rose-50 text-rose-600'
+                }`}
+              >
+                {adminFeedback.text}
+              </p>
+            )}
+
+            {adminTab === 'deposits' && (
+              <div className="space-y-3">
+                {adminDeposits.length === 0 ? (
+                  <p className="rounded-xl bg-[#f4f8f5] py-8 text-center text-sm text-[#567160]">
+                    এখনো কোনো রিচার্জ অনুরোধ নেই।
+                  </p>
+                ) : (
+                  adminDeposits.map((dep) => (
+                    <div
+                      key={dep.id}
+                      className="space-y-2 rounded-2xl bg-[#f6faf7] p-4 text-xs sm:text-[13px]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[#10291a]">
+                          {dep.username} · {dep.method}
+                        </span>
+                        <span className="text-sm font-bold tabular-nums text-[#0d7a47]">
+                          {formatTaka(dep.amount)}
+                        </span>
+                      </div>
+                      <p className="text-[#4a6555]">
+                        প্রেরক: <strong className="tabular-nums">{dep.senderNumber}</strong> · TrxID:{' '}
+                        <strong className="font-mono text-[#10291a]">{dep.trxId}</strong>
+                      </p>
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                            dep.status === 'successful'
+                              ? 'bg-[#dff4e7] text-[#0d7a47]'
+                              : dep.status === 'rejected'
+                                ? 'bg-rose-100 text-rose-700'
+                                : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {dep.status === 'successful'
+                            ? 'অনুমোদিত'
+                            : dep.status === 'rejected'
+                              ? 'বাতিল'
+                              : 'অপেক্ষমান'}
+                        </span>
+
+                        {dep.status === 'pending' && (
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={adminBusyId === dep.id}
+                              onClick={() => void handleAdminDecideDeposit(dep.id, 'approve')}
+                              className="cursor-pointer rounded-full bg-[#15945b] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#117e4d] disabled:opacity-60"
+                            >
+                              অনুমোদন
+                            </button>
+                            <button
+                              type="button"
+                              disabled={adminBusyId === dep.id}
+                              onClick={() => void handleAdminDecideDeposit(dep.id, 'reject')}
+                              className="cursor-pointer rounded-full bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-60"
+                            >
+                              বাতিল
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {adminTab === 'withdrawals' && (
+              <div className="space-y-3">
+                {adminWithdrawals.length === 0 ? (
+                  <p className="rounded-xl bg-[#f4f8f5] py-8 text-center text-sm text-[#567160]">
+                    এখনো কোনো উত্তোলন অনুরোধ নেই।
+                  </p>
+                ) : (
+                  adminWithdrawals.map((wd) => (
+                    <div
+                      key={wd.id}
+                      className="space-y-2 rounded-2xl bg-[#f6faf7] p-4 text-xs sm:text-[13px]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[#10291a]">
+                          {wd.username} · {wd.method}
+                        </span>
+                        <span className="text-sm font-bold tabular-nums text-[#b58112]">
+                          {formatTaka(wd.amount)}
+                        </span>
+                      </div>
+                      <p className="text-[#4a6555]">
+                        প্রাপক: <strong>{wd.accountHolder}</strong> · নম্বর:{' '}
+                        <strong className="tabular-nums text-[#10291a]">{wd.accountNumber}</strong>
+                      </p>
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                            wd.auditStatus === 'successful'
+                              ? 'bg-[#dff4e7] text-[#0d7a47]'
+                              : wd.auditStatus === 'rejected'
+                                ? 'bg-rose-100 text-rose-700'
+                                : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {wd.auditStatus === 'successful'
+                            ? 'পরিশোধিত'
+                            : wd.auditStatus === 'rejected'
+                              ? 'বাতিল (রিফান্ড)'
+                              : 'অপেক্ষমান'}
+                        </span>
+
+                        {wd.auditStatus === 'pending' && (
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={adminBusyId === wd.id}
+                              onClick={() => void handleAdminDecideWithdrawal(wd.id, 'approve')}
+                              className="cursor-pointer rounded-full bg-[#15945b] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#117e4d] disabled:opacity-60"
+                            >
+                              অনুমোদন
+                            </button>
+                            <button
+                              type="button"
+                              disabled={adminBusyId === wd.id}
+                              onClick={() => void handleAdminDecideWithdrawal(wd.id, 'reject')}
+                              className="cursor-pointer rounded-full bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-60"
+                            >
+                              বাতিল ও রিফান্ড
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {adminTab === 'rewards' && (
+              <div className="space-y-3">
+                {adminRewards.length === 0 ? (
+                  <p className="rounded-xl bg-[#f4f8f5] py-8 text-center text-sm text-[#567160]">
+                    এখনো কোনো বেতন বা নগদ পুরস্কারের আবেদন নেই।
+                  </p>
+                ) : (
+                  adminRewards.map((rw) => (
+                    <div
+                      key={rw.id}
+                      className="space-y-2 rounded-2xl bg-[#f6faf7] p-4 text-xs sm:text-[13px]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[#10291a]">
+                          {rw.username} · {rw.vipName} (
+                          {rw.claimKind === 'cash' ? 'নগদ পুরষ্কার' : 'মাসিক বেতন'})
+                        </span>
+                        <span className="text-sm font-bold tabular-nums text-[#0d7a47]">
+                          {formatTaka(rw.amount)}
+                        </span>
+                      </div>
+                      <p className="text-[#4a6555]">
+                        ১ম লেভেল সক্রিয় সদস্য:{' '}
+                        <strong className="tabular-nums text-[#10291a]">
+                          {rw.tier1ActiveCount} জন
+                        </strong>
+                      </p>
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                            rw.status === 'approved'
+                              ? 'bg-[#dff4e7] text-[#0d7a47]'
+                              : rw.status === 'rejected'
+                                ? 'bg-rose-100 text-rose-700'
+                                : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {rw.status === 'approved'
+                            ? 'পাঠানো হয়েছে'
+                            : rw.status === 'rejected'
+                              ? 'বাতিল'
+                              : 'অপেক্ষমান'}
+                        </span>
+
+                        {rw.status === 'pending' && (
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={adminBusyId === rw.id}
+                              onClick={() => void handleAdminDecideReward(rw.id, 'approve')}
+                              className="cursor-pointer rounded-full bg-[#15945b] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#117e4d] disabled:opacity-60"
+                            >
+                              টাকা পাঠান
+                            </button>
+                            <button
+                              type="button"
+                              disabled={adminBusyId === rw.id}
+                              onClick={() => void handleAdminDecideReward(rw.id, 'reject')}
+                              className="cursor-pointer rounded-full bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-60"
+                            >
+                              বাতিল
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {adminTab === 'settings' && (
+              <form onSubmit={handleSaveAdminSettings} className="space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#476352]">
+                    বিকাশ পার্সোনাল / মার্চেন্ট নম্বর
+                  </label>
+                  <input
+                    type="tel"
+                    value={settingsForm.bkashNumber}
+                    onChange={(e) =>
+                      setSettingsForm((prev) => ({ ...prev, bkashNumber: e.target.value }))
+                    }
+                    placeholder="01XXXXXXXXX"
+                    className="h-[44px] w-full rounded-xl bg-[#f4f8f5] px-3.5 text-sm text-[#10291a] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#476352]">
+                    নগদ পার্সোনাল / মার্চেন্ট নম্বর
+                  </label>
+                  <input
+                    type="tel"
+                    value={settingsForm.nagadNumber}
+                    onChange={(e) =>
+                      setSettingsForm((prev) => ({ ...prev, nagadNumber: e.target.value }))
+                    }
+                    placeholder="01XXXXXXXXX"
+                    className="h-[44px] w-full rounded-xl bg-[#f4f8f5] px-3.5 text-sm text-[#10291a] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#476352]">
+                    রকেট নম্বর
+                  </label>
+                  <input
+                    type="tel"
+                    value={settingsForm.rocketNumber}
+                    onChange={(e) =>
+                      setSettingsForm((prev) => ({ ...prev, rocketNumber: e.target.value }))
+                    }
+                    placeholder="01XXXXXXXXX"
+                    className="h-[44px] w-full rounded-xl bg-[#f4f8f5] px-3.5 text-sm text-[#10291a] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#476352]">
+                    টেলিগ্রাম সাপোর্ট ইউজারনেম বা লিংক
+                  </label>
+                  <input
+                    type="text"
+                    value={settingsForm.supportTelegram}
+                    onChange={(e) =>
+                      setSettingsForm((prev) => ({ ...prev, supportTelegram: e.target.value }))
+                    }
+                    placeholder="@YourSupportHandle"
+                    className="h-[44px] w-full rounded-xl bg-[#f4f8f5] px-3.5 text-sm text-[#10291a] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#476352]">
+                    হোয়াটসঅ্যাপ সাপোর্ট নম্বর
+                  </label>
+                  <input
+                    type="tel"
+                    value={settingsForm.supportWhatsapp}
+                    onChange={(e) =>
+                      setSettingsForm((prev) => ({ ...prev, supportWhatsapp: e.target.value }))
+                    }
+                    placeholder="01XXXXXXXXX"
+                    className="h-[44px] w-full rounded-xl bg-[#f4f8f5] px-3.5 text-sm text-[#10291a] focus:outline-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSavingAdminSettings}
+                  className="h-[46px] w-full cursor-pointer rounded-full bg-[#15945b] text-sm font-bold text-white hover:bg-[#117e4d] disabled:opacity-65"
+                >
+                  {isSavingAdminSettings ? 'সংরক্ষণ হচ্ছে...' : 'নম্বর সংরক্ষণ করুন'}
+                </button>
+              </form>
+            )}
+          </div>
+        </CleanSheet>
+      )}
 
       {/* PAGE 5: About Us */}
       <CleanSheet
@@ -1315,31 +2005,30 @@ export function UserProfileView({
       >
         <div className="space-y-4 text-[14px] leading-[1.7] text-[#2f4738]">
           <div>
-            <h2 className="text-[18px] font-bold text-[#10291a]">Evergreen Marine Corporation</h2>
+            <h2 className="text-[18px] font-bold text-[#10291a]">Equinix Data Infrastructure</h2>
             <p className="mt-0.5 text-[13.5px] font-medium text-[#0d7a47]">
-              বিশ্বমানের সমুদ্রপথে পণ্য পরিবহন সেবার নির্ভরযোগ্য নাম
+              আধুনিক ক্লাউড সার্ভার, কুলিং সিস্টেম ও এন্টারপ্রাইজ ডাটা সেন্টার সেবা
             </p>
           </div>
 
           <p>
-            Evergreen Marine Corporation (EMC) বিশ্বের অন্যতম শীর্ষস্থানীয় আন্তর্জাতিক কনটেইনার
-            শিপিং প্রতিষ্ঠান। ১৯৬৮ সালের ১ সেপ্টেম্বর গ্রুপের প্রতিষ্ঠাতা চেয়ারম্যান ড. ইয়ুং-ফা
-            চ্যাংয়ের হাত ধরে প্রতিষ্ঠানটির যাত্রা শুরু হয়। দীর্ঘ অভিজ্ঞতা, আধুনিক প্রযুক্তি এবং
-            আন্তর্জাতিক মানের সেবার মাধ্যমে Evergreen Marine বিশ্বব্যাপী সামুদ্রিক পরিবহন শিল্পে একটি
-            সুপ্রতিষ্ঠিত অবস্থান তৈরি করেছে।
+            Equinix Data Infrastructure হলো আধুনিক ক্লাউড কম্পিউটিং, ইন্ডাস্ট্রিয়াল কুলিং সিস্টেম
+            এবং উচ্চ-নিরাপত্তা সম্পন্ন সার্ভার ফ্যাসিলিটি পরিচালনাকারী একটি নির্ভরযোগ্য প্রযুক্তি
+            প্ল্যাটফর্ম। নিরবচ্ছিন্ন পাওয়ার ব্যাকআপ, তাপমাত্রা-নিয়ন্ত্রিত সার্ভার রুম এবং দ্রুতগতির
+            নেটওয়ার্ক অবকাঠামোর মাধ্যমে আমরা বিশ্বমানের ডিজিটাল ফ্যাসিলিটি সেবা পরিচালনা করছি।
           </p>
 
           <p>
-            প্রতিষ্ঠার শুরুতে মাত্র একটি সাধারণ পণ্যবাহী জাহাজ নিয়ে যাত্রা শুরু করলেও বর্তমানে
-            Evergreen Marine ২০০টিরও বেশি আধুনিক কনটেইনারবাহী জাহাজ পরিচালনা করছে। প্রতিষ্ঠানটির
-            বিস্তৃত নেটওয়ার্ক বিশ্বের পাঁচটি মহাদেশে ছড়িয়ে রয়েছে এবং প্রায় ১২০টি দেশে ৩০০টির কাছাকাছি
-            স্থানে তাদের বৈশ্বিক কার্যক্রম বিস্তৃত।
+            আমাদের নেটওয়ার্কে কুলিং সিস্টেম ইউনিট থেকে শুরু করে হাই-ডেনসিটি সার্ভার রুম, ইকুইনিক্স
+            টিয়ার-৪ ফ্যাসিলিটি এবং পূর্ণাঙ্গ এক্সটেরিয়র ডাটা সেন্টার কমপ্লেক্স রয়েছে, যা ২৪ ঘণ্টা
+            স্বয়ংক্রিয় মনিটরিং ব্যবস্থার মাধ্যমে পরিচালিত হয়।
           </p>
 
           <div className="overflow-hidden rounded-[14px] bg-[#f4f8f5]">
             <img
-              src="./assets/aistudio/images__3__23334a68.jpeg"
-              alt="চট্টগ্রাম বন্দর ও এভারগ্রিন কন্টেইনার টার্মিনাল"
+              src="./assets/aistudio/1796393242041_e6a58b08.webp"
+              alt="ইকুইনিক্স ডাটা সেন্টার ও সার্ভার র‍্যাক করিডোর"
+              loading="lazy"
               decoding="async"
               referrerPolicy="no-referrer"
               className="aspect-[16/9.5] w-full object-cover object-center"
@@ -1349,28 +2038,26 @@ export function UserProfileView({
           <div className="space-y-1.5">
             <h3 className="text-[15px] font-bold text-[#10291a]">আমাদের কার্যক্রম</h3>
             <p>
-              Evergreen Marine আন্তর্জাতিক সমুদ্রপথে পণ্য পরিবহন, কনটেইনার শিপিং, শিপিং এজেন্সি,
-              কনটেইনার টার্মিনাল পরিচালনা এবং সংশ্লিষ্ট সামুদ্রিক সেবা প্রদান করে থাকে। বিশ্বের
-              বিভিন্ন গুরুত্বপূর্ণ বন্দরকে সংযুক্ত করে প্রতিষ্ঠানটি প্রতি সপ্তাহে ১৫০টিরও বেশি রুটে
-              পরিবহনসেবা পরিচালনা করে। বাংলাদেশেও চট্টগ্রাম বন্দর ও মোংলা বন্দরের মাধ্যমে আন্তর্জাতিক
-              কনটেইনার পরিবহন ও টার্মিনাল কার্যক্রম নিয়মিতভাবে পরিচালিত হচ্ছে।
+              আমরা এন্টারপ্রাইজ সার্ভার র‍্যাক লিজিং, প্রিসিশন লিকুইড ও এয়ার কুলিং সিস্টেম
+              ব্যবস্থাপনা, ক্লাউড হোস্টিং এবং নিরবচ্ছিন্ন ডাটা সেন্টার পরিচালনা করে থাকি। প্রতিটি
+              ইউনিট নিয়মিত রক্ষণাবেক্ষণ ও হাই-অ্যাভেইলেবিলিটি মানদণ্ড বজায় রেখে পরিচালিত হয়।
             </p>
           </div>
 
           <div className="space-y-1.5">
             <h3 className="text-[15px] font-bold text-[#10291a]">প্রযুক্তি ও আধুনিকায়ন</h3>
             <p>
-              গ্রাহকদের দ্রুত, নিরাপদ ও কার্যকর সেবা প্রদানের লক্ষ্যে Evergreen Line ShipmentLink,
-              i-B/L, i-Dispatch এবং GreenX-এর মতো ডিজিটাল প্ল্যাটফর্ম ব্যবহার করে। এসব প্রযুক্তি
-              আন্তর্জাতিক পণ্য পরিবহন ও সরবরাহ ব্যবস্থাপনাকে আরও সহজ, স্বচ্ছ এবং দক্ষ করে তুলতে সহায়তা
-              করে।
+              সর্বোচ্চ কর্মক্ষমতা ও তথ্য সুরক্ষার জন্য আমাদের প্রতিটি ফ্যাসিলিটিতে এআই-চালিত
+              তাপমাত্রা নিয়ন্ত্রণ, রিডান্ড্যান্ট ফাইবার নেটওয়ার্ক এবং রিয়েল-টাইম সিকিউরিটি মনিটরিং
+              যুক্ত রয়েছে। এর ফলে গ্রাহকের লিজিং ও লভ্যাংশ হিসাব থাকে সম্পূর্ণ স্বচ্ছ ও নির্ভরযোগ্য।
             </p>
           </div>
 
           <div className="overflow-hidden rounded-[14px] bg-[#f4f8f5]">
             <img
-              src="./assets/aistudio/images__5__15b4cb5d.jpeg"
-              alt="এভারগ্রিন কন্টেইনার ইয়ার্ড ও স্ট্যাকিং"
+              src="./assets/aistudio/1796393551583_3cfda06e.webp"
+              alt="এক্সটেরিয়র ডাটা সেন্টার ফ্যাসিলিটি"
+              loading="lazy"
               decoding="async"
               referrerPolicy="no-referrer"
               className="aspect-[16/9.5] w-full object-cover object-center"
@@ -1378,26 +2065,24 @@ export function UserProfileView({
           </div>
 
           <div className="space-y-1.5">
-            <h3 className="text-[15px] font-bold text-[#10291a]">পরিবেশ ও টেকসই উন্নয়ন</h3>
+            <h3 className="text-[15px] font-bold text-[#10291a]">জ্বালানি দক্ষতা ও টেকসই উন্নয়ন</h3>
             <p>
-              পরিবেশ সংরক্ষণকে গুরুত্ব দিয়ে Evergreen Marine আধুনিক পরিবেশবান্ধব জাহাজ, জ্বালানি
-              সাশ্রয়ী প্রযুক্তি এবং আন্তর্জাতিক পরিবেশগত মান অনুসরণ করে। গ্রিনহাউস গ্যাস নিঃসরণ কমানো
-              এবং সামুদ্রিক পরিবেশ রক্ষায় প্রতিষ্ঠানটি বিভিন্ন উদ্যোগ গ্রহণ করে আসছে।
+              পরিবেশবান্ধব সবুজ প্রযুক্তি ব্যবহার করে আমাদের কুলিং সিস্টেমগুলো কম বিদ্যুৎ খরচে
+              সর্বোচ্চ শীতলীকরণ নিশ্চিত করে। শক্তি সাশ্রয়ী নকশা ও গ্রিন ডাটা সেন্টার মানদণ্ড
+              অনুসরণ করা আমাদের অন্যতম প্রধান অঙ্গীকার।
             </p>
           </div>
 
           <div className="space-y-1.5">
             <h3 className="text-[15px] font-bold text-[#10291a]">আমাদের লক্ষ্য ও অঙ্গীকার</h3>
             <p>
-              Evergreen Marine-এর মূল দর্শন হলো—ব্যবসায়িক সাফল্য অর্জন, কর্মীদের কল্যাণ নিশ্চিত করা
-              এবং সমাজের প্রতি দায়িত্ব পালন করা। দীর্ঘমেয়াদি পরিকল্পনা, উদ্ভাবনী প্রযুক্তি এবং
-              আন্তর্জাতিক মানের কার্যক্রমের মাধ্যমে প্রতিষ্ঠানটি চট্টগ্রাম বন্দরসহ বিশ্বব্যাপী সামুদ্রিক
-              পরিবহন খাতে নিজেদের অবস্থান আরও শক্তিশালী করতে প্রতিশ্রুতিবদ্ধ।
+              আমাদের মূল লক্ষ্য হলো আধুনিক সার্ভার ও ফ্যাসিলিটি অবকাঠামোর মাধ্যমে সদস্যদের জন্য
+              একটি সহজ, নিরাপদ এবং দীর্ঘমেয়াদী ডিজিটাল প্ল্যাটফর্ম নিশ্চিত করা।
             </p>
           </div>
 
           <p className="border-t border-[#edf3ee] pt-3.5 text-center text-[13.5px] font-semibold text-[#0d7a47]">
-            Evergreen Marine Corporation — Connecting the World Through Reliable Shipping.
+            Equinix Data Infrastructure — Powering Next-Generation Cloud &amp; Facility Hosting.
           </p>
         </div>
       </CleanSheet>
@@ -1407,12 +2092,12 @@ export function UserProfileView({
         open={activeSheet === 'download'}
         onClose={() => setActiveSheet(null)}
         title="অ্যাপ ডাউনলোড করুন"
-        subtitle="আপনার মোবাইলের হোম স্ক্রিনে Evergreen যুক্ত করুন"
+        subtitle="আপনার মোবাইলের হোম স্ক্রিনে Equinix যুক্ত করুন"
       >
         <div className="space-y-4">
           <div className="rounded-2xl bg-[#f3f9f5] p-4 text-sm leading-relaxed text-[#3d5949]">
             ব্রাউজারের মেনু থেকে <strong>Add to Home Screen</strong> নির্বাচন করলে সরাসরি মোবাইল
-            অ্যাপের মতো দ্রুত Evergreen ব্যবহার করতে পারবেন।
+            অ্যাপের মতো দ্রুত Equinix ব্যবহার করতে পারবেন।
           </div>
           <button
             type="button"

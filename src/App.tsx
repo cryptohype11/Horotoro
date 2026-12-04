@@ -1,14 +1,24 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AuthFormErrors, AuthMode, UserAccount } from './types/auth';
 import { translations } from './i18n/translations';
 import { GlassInput } from './components/GlassInput';
 import { GlassCheckbox } from './components/GlassCheckbox';
-import { TermsModal } from './components/TermsModal';
-import { ForgotPasswordModal } from './components/ForgotPasswordModal';
-import { EcoVoltDashboard } from './components/dashboard/EcoVoltDashboard';
+
+const TermsModal = lazy(() =>
+  import('./components/TermsModal').then((m) => ({ default: m.TermsModal }))
+);
+const ForgotPasswordModal = lazy(() =>
+  import('./components/ForgotPasswordModal').then((m) => ({ default: m.ForgotPasswordModal }))
+);
+const EcoVoltDashboard = lazy(() =>
+  import('./components/dashboard/EcoVoltDashboard').then((m) => ({
+    default: m.EcoVoltDashboard,
+  }))
+);
 import {
+  deriveReferralCode,
   fetchUserAccountFromSupabase,
   isSupabaseConfigured,
   signInWithSupabase,
@@ -33,7 +43,15 @@ function loadStoredAccounts(): UserAccount[] {
 }
 
 export default function App() {
-  const [mode, setMode] = useState<AuthMode>('login');
+  const [initialInviteCode] = useState(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return (params.get('invite') || params.get('ref') || '').trim().toUpperCase();
+    } catch {
+      return '';
+    }
+  });
+  const [mode, setMode] = useState<AuthMode>(() => (initialInviteCode ? 'register' : 'login'));
   const [accounts, setAccounts] = useState<UserAccount[]>(() => loadStoredAccounts());
   const [activeUserId, setActiveUserId] = useState<string | null>(() => {
     if (isSupabaseConfigured) return null;
@@ -59,6 +77,7 @@ export default function App() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [withdrawalPassword, setWithdrawalPassword] = useState('');
+  const [inviteCode, setInviteCode] = useState(initialInviteCode);
   const [rememberMe, setRememberMe] = useState(true);
   const [agreedTerms, setAgreedTerms] = useState(true);
   const [errors, setErrors] = useState<AuthFormErrors>({});
@@ -107,6 +126,7 @@ export default function App() {
         username: meta.username,
         email: user.email,
         withdrawalPassword: meta.withdrawal_password,
+        inviteCode: meta.invite_code,
         createdAt: user.created_at,
       });
 
@@ -126,6 +146,9 @@ export default function App() {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'INITIAL_SESSION') {
+        return;
+      }
       if (event === 'PASSWORD_RECOVERY') {
         setRecoveryOpen(true);
         setForgotOpen(true);
@@ -228,6 +251,7 @@ export default function App() {
             email: trimmedEmail,
             password,
             withdrawalPassword: withdrawalPassword.trim(),
+            inviteCode: inviteCode.trim() || undefined,
           });
 
           if (result.errorMessage) {
@@ -301,21 +325,33 @@ export default function App() {
     // Local fallback mode when Supabase env vars are not configured
     window.setTimeout(() => {
       if (mode === 'register') {
-        const duplicate = accounts.some(
-          (acc) => acc.username.toLowerCase() === trimmedUser.toLowerCase()
+        const duplicateUsername = accounts.some(
+          (acc) => acc.username.trim().toLowerCase() === trimmedUser.toLowerCase()
         );
-        if (duplicate) {
+        if (duplicateUsername) {
           setErrors({ username: t.errors.usernameExists });
           setIsSubmitting(false);
           return;
         }
 
+        const duplicateEmail = accounts.some(
+          (acc) => acc.email.trim().toLowerCase() === trimmedEmail.toLowerCase()
+        );
+        if (duplicateEmail) {
+          setErrors({ email: t.errors.emailExists });
+          setIsSubmitting(false);
+          return;
+        }
+
+        const newId = crypto.randomUUID ? crypto.randomUUID() : `usr_${Date.now()}`;
         const created: UserAccount = {
-          id: crypto.randomUUID ? crypto.randomUUID() : `usr_${Date.now()}`,
+          id: newId,
           username: trimmedUser,
-          email: trimmedEmail,
+          email: trimmedEmail.toLowerCase(),
           password,
           withdrawalPassword: withdrawalPassword.trim(),
+          referralCode: deriveReferralCode(newId),
+          isAdmin: false,
           createdAt: new Date().toISOString(),
         };
 
@@ -441,11 +477,19 @@ export default function App() {
 
   if (activeAccount && !recoveryOpen) {
     return (
-      <EcoVoltDashboard
-        account={activeAccount}
-        onUpdateWithdrawalPassword={handleUpdateWithdrawalPassword}
-        onLogout={handleLogout}
-      />
+      <Suspense
+        fallback={
+          <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#f3f8f4] text-[#10291a]">
+            <Loader2 className="h-7 w-7 animate-spin text-[#0d7a47]" aria-hidden="true" />
+          </div>
+        }
+      >
+        <EcoVoltDashboard
+          account={activeAccount}
+          onUpdateWithdrawalPassword={handleUpdateWithdrawalPassword}
+          onLogout={handleLogout}
+        />
+      </Suspense>
     );
   }
 
@@ -458,13 +502,18 @@ export default function App() {
             {mode === 'login' ? t.loginTitle : t.registerTitle}
           </h1>
 
-          {/* Clean Rounded Ship Photo */}
+          {/* Clean Rounded Equinix Brand Banner */}
           <div className="mx-auto mt-4 mb-6 w-full max-w-[260px] overflow-hidden rounded-[12px] border border-[#e5e7eb] bg-[#f8fafc]">
             <img
-              src="./assets/aistudio/images__6__d9867b2c.jpeg"
-              alt="এভারগ্রিন কন্টেইনার জাহাজ"
+              src="./assets/aistudio/b82c9f3b339abf08fffa7639d049d843_500de122.webp"
+              alt="Equinix ডাটা সেন্টার প্ল্যাটফর্ম"
+              width={736}
+              height={368}
+              loading="eager"
+              decoding="async"
+              fetchPriority="high"
               referrerPolicy="no-referrer"
-              className="aspect-[16/9.5] w-full object-cover object-[center_62%]"
+              className="aspect-[2/1] w-full object-cover object-center"
             />
           </div>
 
@@ -582,6 +631,20 @@ export default function App() {
                   </div>
                 )}
 
+                {mode === 'register' && (
+                  <GlassInput
+                    value={inviteCode}
+                    onChange={(val) => {
+                      setInviteCode(val.toUpperCase());
+                      clearFieldError('inviteCode');
+                    }}
+                    placeholder="আমন্ত্রণ কোড (ঐচ্ছিক)"
+                    autoComplete="off"
+                    error={errors.inviteCode}
+                    disabled={isSubmitting}
+                  />
+                )}
+
                 {/* Login Options OR Register Terms */}
                 {mode === 'login' ? (
                   <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -674,28 +737,34 @@ export default function App() {
       </main>
 
       {/* Modals */}
-      <TermsModal
-        open={termsOpen}
-        onClose={() => setTermsOpen(false)}
-        onAccept={() => {
-          setAgreedTerms(true);
-          clearFieldError('terms');
-        }}
-        t={t.termsModal}
-      />
+      <Suspense fallback={null}>
+        {termsOpen && (
+          <TermsModal
+            open={termsOpen}
+            onClose={() => setTermsOpen(false)}
+            onAccept={() => {
+              setAgreedTerms(true);
+              clearFieldError('terms');
+            }}
+            t={t.termsModal}
+          />
+        )}
 
-      <ForgotPasswordModal
-        open={forgotOpen}
-        onClose={() => {
-          setForgotOpen(false);
-          setRecoveryOpen(false);
-        }}
-        accounts={accounts}
-        onResetPassword={handleResetPassword}
-        recoveryMode={recoveryOpen}
-        onRecoveryComplete={() => setRecoveryOpen(false)}
-        t={t}
-      />
+        {forgotOpen && (
+          <ForgotPasswordModal
+            open={forgotOpen}
+            onClose={() => {
+              setForgotOpen(false);
+              setRecoveryOpen(false);
+            }}
+            accounts={accounts}
+            onResetPassword={handleResetPassword}
+            recoveryMode={recoveryOpen}
+            onRecoveryComplete={() => setRecoveryOpen(false)}
+            t={t}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

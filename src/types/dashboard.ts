@@ -41,8 +41,8 @@ export interface WithdrawalRecord {
   id: string;
   orderNumber: string;
   amount: number;
-  auditStatus: 'successful' | 'pending';
-  accountStatus: 'deposit_successful' | 'processing';
+  auditStatus: 'successful' | 'pending' | 'rejected';
+  accountStatus: 'deposit_successful' | 'processing' | 'rejected';
   method: string;
   accountNumber: string;
   accountHolder: string;
@@ -53,8 +53,10 @@ export interface DepositRecord {
   id: string;
   orderNumber: string;
   amount: number;
-  status: 'successful' | 'pending';
+  status: 'successful' | 'pending' | 'rejected';
   method: string;
+  senderNumber?: string;
+  trxId?: string;
   submittedAt: string;
 }
 

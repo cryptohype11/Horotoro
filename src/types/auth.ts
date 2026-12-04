@@ -8,6 +8,8 @@ export interface UserAccount {
   email: string;
   password: string;
   withdrawalPassword: string;
+  referralCode?: string;
+  isAdmin?: boolean;
   createdAt: string;
 }
 
@@ -16,6 +18,7 @@ export interface AuthFormErrors {
   email?: string;
   password?: string;
   withdrawalPassword?: string;
+  inviteCode?: string;
   terms?: string;
   general?: string;
 }

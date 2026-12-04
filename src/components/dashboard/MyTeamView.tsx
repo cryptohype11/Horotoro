@@ -2,73 +2,26 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { UserAccount } from '../../types/auth';
 import {
+  deriveReferralCode,
+  fetchMyTeamFromSupabase,
   isSupabaseConfigured,
   loadTeamClaimsFromSupabase,
   saveTeamClaimsToSupabase,
+  submitTeamRewardClaimInSupabase,
+  type RealTeamMember,
 } from '../../lib/supabase';
+
+import {
+  TEAM_ABOUT_LINES,
+  VIP_TIERS,
+} from '../../lib/profileExtras';
+
+export { VIP_TIERS, TEAM_ABOUT_LINES };
 
 interface MyTeamViewProps {
   account: UserAccount;
   onClose: () => void;
 }
-
-interface VipTier {
-  name: string;
-  goal: number;
-  cash: number | null;
-  salary: number | null;
-  about?: string[];
-}
-
-interface TeamMember {
-  id: string;
-  date: string;
-  lv: 1 | 2 | 3;
-  active: boolean;
-  amount: number;
-  fresh: boolean;
-}
-
-export const TEAM_DATA: {
-  code: string;
-  vip: VipTier[];
-  about: string[];
-  members: TeamMember[];
-} = {
-  code: 'XUWKLI',
-  vip: [
-    { name: 'VIP1', goal: 10, cash: 200, salary: 500 },
-    { name: 'VIP2', goal: 25, cash: 300, salary: 1200 },
-    { name: 'VIP3', goal: 50, cash: null, salary: null },
-  ],
-  about: [
-    '# একসাথে এগিয়ে যাই, একসাথে সাফল্য অর্জন করি',
-    'আমরা বিশ্বাস করি, একটি শক্তিশালী দলের ভিত্তি হলো পারস্পরিক সহযোগিতা, সম্মিলিত প্রচেষ্টা এবং অভিন্ন লক্ষ্য। প্রতিটি সদস্য এই যাত্রার একটি গুরুত্বপূর্ণ অংশ। আপনার সক্রিয় অংশগ্রহণ, দায়িত্বশীল ভূমিকা এবং ধারাবাহিক অবদানই আমাদের দলের সামগ্রিক শক্তি ও অগ্রগতিকে আরও গতিশীল করে তোলে।',
-    '# আপনার দলের অগ্রগতির সঙ্গে বাড়বে আপনার অর্জনের সুযোগ।',
-    'দলের সদস্যসংখ্যা ও নির্ধারিত কার্যক্রমের অগ্রগতির ভিত্তিতে বিভিন্ন পর্যায়ে বিশেষ পুরস্কার এবং মাসিক বেতন পাওয়ার সুযোগ রয়েছে। প্রতিটি নির্ধারিত লক্ষ্য অর্জনের ক্ষেত্রে এককালীন নগদ পুরস্কার প্রদান করা হবে। পাশাপাশি, যোগ্যতার শর্ত পূরণ করে নির্দিষ্ট পর্যায়ে পৌঁছালে নিয়মিত মাসিক বেতন পাওয়ার সুযোগ তৈরি হবে।',
-    '# আপনার আমন্ত্রণ, আমাদের সম্মিলিত অগ্রগতি',
-    'আপনার নিজস্ব রেফারেল কোড এবং QR কোড ব্যবহার করে বন্ধু, পরিচিতজন ও আগ্রহী ব্যক্তিদের আমাদের দলে আমন্ত্রণ জানান। নতুন সদস্যদের অংশগ্রহণের মাধ্যমে দলের নেটওয়ার্ক সম্প্রসারিত হবে এবং সম্মিলিতভাবে নির্ধারিত লক্ষ্য অর্জনের পথ আরও সহজ হবে।',
-    'আমরা চাই, প্রত্যেক সদস্য নিজের সক্ষমতা অনুযায়ী এগিয়ে যাক, অন্যদের এগিয়ে যেতে সহযোগিতা করুক এবং একটি সুসংগঠিত ও সক্রিয় দল গড়ে তুলতে ভূমিকা রাখুক।',
-    '> একটি দল, একটি লক্ষ্য, একটি সম্মিলিত যাত্রা।',
-    'আসুন, একসাথে এগিয়ে যাই, লক্ষ্য অর্জন করি এবং নিজেদের সাফল্যের মাধ্যমে দলের পরিচয়কে আরও উজ্জ্বল করে তুলি।',
-    '~ Together We Grow. Together We Achieve.',
-  ],
-  members: [
-    { id: '76185808', date: '২০২৬-১১-২৮', lv: 1, active: true, amount: 4500, fresh: true },
-    { id: '48203917', date: '২০২৬-১১-২৫', lv: 1, active: true, amount: 3200, fresh: true },
-    { id: '59127340', date: '২০২৬-১১-১৯', lv: 2, active: true, amount: 2800, fresh: false },
-    { id: '30684215', date: '২০২৬-১১-১২', lv: 3, active: false, amount: 0, fresh: false },
-    { id: '91746032', date: '২০২৬-১১-০৮', lv: 2, active: true, amount: 1500, fresh: false },
-    { id: '20458731', date: '২০২৬-১১-০১', lv: 1, active: true, amount: 1200, fresh: false },
-    { id: '63907124', date: '২০২৬-১০-২৯', lv: 1, active: true, amount: 900, fresh: false },
-    { id: '85231706', date: '২০২৬-১০-২৫', lv: 1, active: false, amount: 0, fresh: false },
-    { id: '17394852', date: '২০২৬-১০-২২', lv: 1, active: true, amount: 2100, fresh: false },
-    { id: '54086239', date: '২০২৬-১০-১৮', lv: 1, active: true, amount: 700, fresh: false },
-    { id: '92613475', date: '২০২৬-১০-১৪', lv: 1, active: true, amount: 1800, fresh: false },
-    { id: '38725190', date: '২০২৬-১০-১০', lv: 1, active: true, amount: 600, fresh: false },
-    { id: '71540986', date: '২০২৬-১০-০৬', lv: 1, active: false, amount: 0, fresh: false },
-  ],
-};
 
 function bn(n: number): string {
   return Number(n).toLocaleString('bn-BD');
@@ -92,6 +45,13 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
     ok: false,
   });
 
+  const [referralCode, setReferralCode] = useState<string>(
+    () => account.referralCode || deriveReferralCode(account.id)
+  );
+  const [members, setMembers] = useState<RealTeamMember[]>([]);
+  const [isLoadingTeam, setIsLoadingTeam] = useState<boolean>(isSupabaseConfigured);
+  const [isSubmittingClaim, setIsSubmittingClaim] = useState(false);
+
   const [claimedRewards, setClaimedRewards] = useState<Record<string, boolean>>(() => {
     try {
       const raw = localStorage.getItem(getClaimStorageKey(account.id));
@@ -107,11 +67,11 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
   const holdRef = useRef(false);
   const resumeTimerRef = useRef<number | null>(null);
 
-  const siteOrigin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'https://example.com';
-  const inviteLink = `${siteOrigin}/register?invite=${encodeURIComponent(TEAM_DATA.code)}`;
+  const inviteBase =
+    typeof window !== 'undefined' && window.location
+      ? `${window.location.origin}${window.location.pathname}`
+      : 'https://example.com/';
+  const inviteLink = `${inviteBase}?invite=${encodeURIComponent(referralCode)}`;
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -138,6 +98,26 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
   const hydratedClaimsUserRef = useRef<string | null>(null);
 
   useEffect(() => {
+    setReferralCode(account.referralCode || deriveReferralCode(account.id));
+
+    if (!isSupabaseConfigured) {
+      setMembers([]);
+      setIsLoadingTeam(false);
+    } else {
+      let cancelledTeam = false;
+      setIsLoadingTeam(true);
+      fetchMyTeamFromSupabase()
+        .then((res) => {
+          if (cancelledTeam || !res) return;
+          if (res.code) setReferralCode(res.code);
+          setMembers(res.members);
+        })
+        .finally(() => {
+          if (!cancelledTeam) setIsLoadingTeam(false);
+        });
+      void cancelledTeam;
+    }
+
     let localClaims: Record<string, boolean> = {};
     try {
       const raw = localStorage.getItem(getClaimStorageKey(account.id));
@@ -179,7 +159,7 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [account.id]);
+  }, [account.id, account.referralCode]);
 
   useEffect(() => {
     try {
@@ -314,7 +294,7 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
   };
 
   const handleCopyCode = () => {
-    copyText(TEAM_DATA.code).then((ok) => {
+    copyText(referralCode).then((ok) => {
       showToast(ok ? 'রেফার কোড অনুলিপি হয়েছে' : 'অনুলিপি করা যায়নি');
     });
   };
@@ -355,31 +335,46 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
   };
 
   const stats = useMemo(() => {
-    const total = TEAM_DATA.members.length;
-    const active = TEAM_DATA.members.filter((m) => m.active).length;
-    const fresh = TEAM_DATA.members.filter((m) => m.fresh).length;
-    const totalAmount = TEAM_DATA.members.reduce((sum, m) => sum + m.amount, 0);
-    const tier1Count = TEAM_DATA.members.filter((m) => m.lv === 1).length;
+    const total = members.length;
+    const active = members.filter((m) => m.active).length;
+    const fresh = members.filter((m) => m.fresh).length;
+    const totalAmount = members.reduce((sum, m) => sum + m.amount, 0);
+    const tier1Count = members.filter((m) => m.lv === 1 && m.active).length;
     return { total, active, fresh, totalAmount, tier1Count };
-  }, []);
+  }, [members]);
 
   const filteredMembers = useMemo(() => {
     const q = searchQuery.trim();
-    return TEAM_DATA.members.filter((m) => m.lv === filterTier && (!q || m.id.includes(q)));
-  }, [filterTier, searchQuery]);
+    return members.filter((m) => m.lv === filterTier && (!q || m.id.includes(q)));
+  }, [members, filterTier, searchQuery]);
 
-  const handleClaim = (vipIdx: number, kind: 'cash' | 'salary') => {
-    const vip = TEAM_DATA.vip[vipIdx];
-    if (!vip) return;
-    if (stats.tier1Count >= vip.goal) {
-      openDialog('সফল ভাবে জমা দেওয়া হয়েছে', true);
-      setClaimedRewards((prev) => ({ ...prev, [`${vipIdx}-${kind}`]: true }));
-    } else {
-      openDialog('এখনো কর্মী নিয়োগ হয়নি।', false);
+  const handleClaim = async (vipIdx: number, kind: 'cash' | 'salary') => {
+    const vip = VIP_TIERS[vipIdx];
+    if (!vip || isSubmittingClaim) return;
+    if (vip[kind] == null) {
+      openDialog('শীঘ্রই ঘোষণা করা হবে।', false);
+      return;
     }
+    if (stats.tier1Count < vip.goal) {
+      openDialog('এখনো পর্যাপ্ত সক্রিয় কর্মী নিয়োগ হয়নি।', false);
+      return;
+    }
+
+    if (isSupabaseConfigured) {
+      setIsSubmittingClaim(true);
+      const res = await submitTeamRewardClaimInSupabase(vipIdx, kind);
+      setIsSubmittingClaim(false);
+      if (!res.ok) {
+        openDialog(res.error ?? 'আবেদন জমা দেওয়া যায়নি।', false);
+        return;
+      }
+    }
+
+    openDialog('সফল ভাবে জমা দেওয়া হয়েছে', true);
+    setClaimedRewards((prev) => ({ ...prev, [`${vipIdx}-${kind}`]: true }));
   };
 
-  const selectedVip = selectedVipIndex !== null ? TEAM_DATA.vip[selectedVipIndex] : null;
+  const selectedVip = selectedVipIndex !== null ? VIP_TIERS[selectedVipIndex] : null;
 
   return (
     <div className="min-h-screen w-full bg-[#f5f6f8] text-[15px] leading-[1.6] text-[#1c2430]">
@@ -408,9 +403,13 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
 
             <section className="mb-[12px] flex items-center gap-[14px] rounded-[14px] border border-[#eceff2] bg-white p-[12px]">
               <img
-                src="./assets/team-banner.jpg"
+                src="./assets/team-banner.webp"
                 alt="দলের ব্যানার"
-                className="block h-auto w-[44%] shrink-0 basis-[44%] rounded-[8px]"
+                width={520}
+                height={693}
+                loading="eager"
+                decoding="async"
+                className="block h-auto w-[44%] shrink-0 basis-[44%] rounded-[8px] bg-[#eef5f0]"
               />
               <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-[6px]">
                 <div className="grid h-[136px] w-[136px] place-items-center rounded-[10px] border border-[#eceff2] bg-white p-[6px] font-mono font-bold tracking-[2px]">
@@ -421,7 +420,7 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
                       className="block h-[122px] w-[122px]"
                     />
                   ) : (
-                    <span>{TEAM_DATA.code}</span>
+                    <span>{referralCode}</span>
                   )}
                 </div>
 
@@ -430,8 +429,8 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
                     রেফার কোড
                   </span>
                   <div className="flex items-center justify-between gap-[6px]">
-                    <b className="font-mono text-[17px] font-bold tracking-[1.5px] text-[#1c2430]">
-                      {TEAM_DATA.code}
+                    <b className="font-mono text-[15px] font-bold tracking-[1px] text-[#1c2430]">
+                      {referralCode}
                     </b>
                     <button
                       type="button"
@@ -459,7 +458,7 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
                 <strong className="text-[20px] font-bold text-[#1c2430]">{bn(stats.total)}</strong>
               </div>
               <div className="px-[14px] py-[13px]">
-                <small className="block text-[13px] text-[#7a8491]">উপস্থিত সদস্য</small>
+                <small className="block text-[13px] text-[#7a8491]">সক্রিয় সদস্য</small>
                 <strong className="text-[20px] font-bold text-[#1c2430]">{bn(stats.active)}</strong>
               </div>
               <div className="border-r border-t border-[#eceff2] px-[14px] py-[13px]">
@@ -480,7 +479,7 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
                 onScroll={handleCarouselScroll}
                 className="flex snap-x snap-mandatory overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
-                {TEAM_DATA.vip.map((v, idx) => {
+                {VIP_TIERS.map((v, idx) => {
                   const pct = Math.min(100, Math.round((stats.tier1Count / v.goal) * 100));
                   const ok = stats.tier1Count >= v.goal;
                   return (
@@ -515,7 +514,7 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
               </div>
 
               <div className="mt-[10px] flex justify-center gap-[5px]">
-                {TEAM_DATA.vip.map((v, idx) => (
+                {VIP_TIERS.map((v, idx) => (
                   <i
                     key={v.name}
                     className={`block h-[6px] w-[6px] rounded-full transition-colors duration-300 ${
@@ -563,10 +562,12 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
               />
 
               <div>
-                {filteredMembers.length > 0 ? (
+                {isLoadingTeam ? (
+                  <div className="py-[22px] text-center text-[#7a8491]">তথ্য লোড হচ্ছে...</div>
+                ) : filteredMembers.length > 0 ? (
                   filteredMembers.map((m, idx) => (
                     <div
-                      key={m.id}
+                      key={`${m.lv}-${m.id}-${idx}`}
                       className={`flex items-center justify-between py-[12px] ${
                         idx > 0 ? 'border-t border-[#eceff2]' : ''
                       }`}
@@ -582,14 +583,14 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
                             m.active ? 'text-[#178a5a]' : 'text-[#c0503a]'
                           }`}
                         >
-                          {m.active ? 'উপস্থিত' : 'অনুপস্থিত'}
+                          {m.active ? 'সক্রিয়' : 'নিষ্ক্রিয়'}
                         </small>
                       </div>
                     </div>
                   ))
                 ) : (
                   <div className="py-[22px] text-center text-[#7a8491]">
-                    কোনো সদস্য পাওয়া যায়নি
+                    এখনো কোনো সদস্য যুক্ত হয়নি
                   </div>
                 )}
               </div>
@@ -625,7 +626,7 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
                   {selectedVip.name}
                 </div>
                 <p className="mt-[8px] text-[14px] text-white/90">
-                  শুধুমাত্র আপনার প্রথম অধিনস্তর সদস্য গণনা হবে।
+                  শুধুমাত্র আপনার প্রথম অধিনস্তর সক্রিয় সদস্য গণনা হবে।
                 </p>
               </section>
 
@@ -660,8 +661,8 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
                     <>
                       <button
                         type="button"
-                        disabled={cashClaimed}
-                        onClick={() => handleClaim(selectedVipIndex, 'cash')}
+                        disabled={cashClaimed || isSubmittingClaim}
+                        onClick={() => void handleClaim(selectedVipIndex, 'cash')}
                         className={`w-full rounded-l-[14px] border-0 bg-transparent px-[14px] py-[16px] text-center ${
                           cashClaimed ? 'cursor-default' : 'cursor-pointer active:bg-[#e8f4ee]'
                         }`}
@@ -687,8 +688,8 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
 
                       <button
                         type="button"
-                        disabled={salaryClaimed}
-                        onClick={() => handleClaim(selectedVipIndex, 'salary')}
+                        disabled={salaryClaimed || isSubmittingClaim}
+                        onClick={() => void handleClaim(selectedVipIndex, 'salary')}
                         className={`w-full rounded-r-[14px] border-0 border-l border-[#eceff2] bg-transparent px-[14px] py-[16px] text-center ${
                           salaryClaimed ? 'cursor-default' : 'cursor-pointer active:bg-[#e8f4ee]'
                         }`}
@@ -718,7 +719,7 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
 
               <section className="mb-[12px] rounded-[14px] border border-[#eceff2] bg-white px-[16px] pb-[6px] pt-[16px]">
                 <h3 className="m-0 mb-[10px] text-[16px] font-semibold text-[#1c2430]">দলের কথা</h3>
-                {(selectedVip.about || TEAM_DATA.about).map((line, idx) => {
+                {(selectedVip.about || TEAM_ABOUT_LINES).map((line, idx) => {
                   const prefix = line.slice(0, 2);
                   const text = line.slice(2);
                   if (prefix === '# ') {
@@ -768,19 +769,19 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
                     onClick={() => setSelectedVipIndex(selectedVipIndex - 1)}
                     className="cursor-pointer rounded-[8px] border border-[#eceff2] bg-white px-[14px] py-[8px] text-[14px] font-semibold text-[#178a5a]"
                   >
-                    ‹ {TEAM_DATA.vip[selectedVipIndex - 1].name}
+                    ‹ {VIP_TIERS[selectedVipIndex - 1].name}
                   </button>
                 ) : (
                   <span />
                 )}
 
-                {selectedVipIndex < TEAM_DATA.vip.length - 1 ? (
+                {selectedVipIndex < VIP_TIERS.length - 1 ? (
                   <button
                     type="button"
                     onClick={() => setSelectedVipIndex(selectedVipIndex + 1)}
                     className="cursor-pointer rounded-[8px] border border-[#eceff2] bg-white px-[14px] py-[8px] text-[14px] font-semibold text-[#178a5a]"
                   >
-                    {TEAM_DATA.vip[selectedVipIndex + 1].name} ›
+                    {VIP_TIERS[selectedVipIndex + 1].name} ›
                   </button>
                 ) : (
                   <span />

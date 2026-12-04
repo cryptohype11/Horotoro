@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ChevronRight,
   Coins,
   FileText,
+  Loader2,
   MessageCircle,
   Package,
   PieChart,
@@ -34,20 +35,50 @@ import {
   formatTaka,
 } from '../../data/containerData';
 import {
+  collectDailyDividendInSupabase,
+  deriveReferralCode,
+  ensureInitialPortfolioInSupabase,
   isSupabaseConfigured,
+  investContainerPlanInSupabase,
+  loadExtrasFromSupabase,
+  loadPaymentSettingsFromSupabase,
   loadPortfolioFromSupabase,
-  savePortfolioToSupabase,
+  sendSupportMessageToSupabase,
+  submitDepositRequestInSupabase,
+  submitWithdrawalRequestInSupabase,
+  type PaymentSettings,
 } from '../../lib/supabase';
 import {
-  AnnouncementModal,
-  InvestModal,
-  RechargeModal,
-  ShareModal,
-  SupportModal,
-  WithdrawModal,
-} from './EcoVoltModals';
-import { ProfileSheet, UserProfileView, loadProfileExtras } from './UserProfileView';
-import { BillSubTab, MyBillView } from './MyBillView';
+  type BankCardInfo,
+  type ProfileSheet,
+  loadProfileExtras,
+} from '../../lib/profileExtras';
+import type { BillSubTab } from './MyBillView';
+
+const AnnouncementModal = lazy(() =>
+  import('./EcoVoltModals').then((m) => ({ default: m.AnnouncementModal }))
+);
+const InvestModal = lazy(() =>
+  import('./EcoVoltModals').then((m) => ({ default: m.InvestModal }))
+);
+const RechargeModal = lazy(() =>
+  import('./EcoVoltModals').then((m) => ({ default: m.RechargeModal }))
+);
+const ShareModal = lazy(() =>
+  import('./EcoVoltModals').then((m) => ({ default: m.ShareModal }))
+);
+const SupportModal = lazy(() =>
+  import('./EcoVoltModals').then((m) => ({ default: m.SupportModal }))
+);
+const WithdrawModal = lazy(() =>
+  import('./EcoVoltModals').then((m) => ({ default: m.WithdrawModal }))
+);
+const UserProfileView = lazy(() =>
+  import('./UserProfileView').then((m) => ({ default: m.UserProfileView }))
+);
+const MyBillView = lazy(() =>
+  import('./MyBillView').then((m) => ({ default: m.MyBillView }))
+);
 
 interface EcoVoltDashboardProps {
   account: UserAccount;
@@ -64,42 +95,12 @@ function getPortfolioStorageKey(userId: string) {
 
 function createInitialPortfolio(): UserPortfolio {
   return {
-    balance: 1200,
+    balance: 0,
     totalEarned: 0,
     activeRentals: [],
-    bills: [
-      {
-        id: 'bill-welcome',
-        type: 'recharge',
-        title: 'অ্যাকাউন্ট স্বাগতম ব্যালেন্স',
-        subtitle: 'নতুন নিবন্ধন বোনাস ক্রেডিট',
-        amount: 1200,
-        createdAt: new Date().toISOString(),
-      },
-    ],
-    withdrawals: [
-      {
-        id: 'wd-initial-1',
-        orderNumber: '202612020911351585588428581163',
-        amount: 1790,
-        auditStatus: 'successful',
-        accountStatus: 'deposit_successful',
-        method: 'ব্যাংক কার্ড',
-        accountNumber: '01963348865',
-        accountHolder: 'CHAYAN KHAN',
-        submittedAt: '2026-12-02T09:11:35.000Z',
-      },
-    ],
-    deposits: [
-      {
-        id: 'dep-initial-1',
-        orderNumber: '202612020815201948273610492817',
-        amount: 1200,
-        status: 'successful',
-        method: 'অ্যাকাউন্ট স্বাগতম বোনাস',
-        submittedAt: new Date().toISOString(),
-      },
-    ],
+    bills: [],
+    withdrawals: [],
+    deposits: [],
   };
 }
 
@@ -123,8 +124,21 @@ function formatCountdown(ms: number): string {
   return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
 }
 
-const VALID_PLAN_IDS = new Set(CONTAINER_PLANS.map((plan) => plan.id));
-const VALID_PLAN_CODES = CONTAINER_PLANS.map((plan) => plan.code);
+const LEGACY_PLAN_IDS = new Set([
+  'emcu-20ft',
+  'emcu-40ft',
+  'starcool-40hc',
+  'ever-reefer-45',
+]);
+const LEGACY_PLAN_CODES = [
+  'EMCU-20FT',
+  'EMCU-40FT',
+  'STAR-COOL-40HC',
+  'EVER-REEFER-45',
+];
+
+const VALID_PLAN_IDS = new Set([...CONTAINER_PLANS.map((plan) => plan.id), ...LEGACY_PLAN_IDS]);
+const VALID_PLAN_CODES = [...CONTAINER_PLANS.map((plan) => plan.code), ...LEGACY_PLAN_CODES];
 
 function isLegacySolarRental(rental: ActiveRental): boolean {
   return !VALID_PLAN_IDS.has(rental.planId) || !VALID_PLAN_CODES.includes(rental.code);
@@ -140,7 +154,10 @@ function isLegacySolarBill(bill: BillRecord): boolean {
     bill.subtitle.includes('ভাগ্যের চাকা') ||
     bill.title.includes('ভাগাভাগি') ||
     bill.title.includes('পয়েন্ট') ||
-    bill.subtitle.includes('পয়েন্ট');
+    bill.subtitle.includes('পয়েন্ট') ||
+    bill.title.includes('বেতন') ||
+    bill.title.includes('পুরষ্কার') ||
+    bill.subtitle.includes('টিম পুরস্কার');
   return !matchesEvergreenPlan && !matchesBonusOrShare;
 }
 
@@ -153,8 +170,18 @@ function sanitizePortfolioData(parsed: Partial<UserPortfolio>): {
   }
 
   const rawRentals = Array.isArray(parsed.activeRentals) ? parsed.activeRentals : [];
+  const rawWithdrawals = Array.isArray(parsed.withdrawals) ? parsed.withdrawals : [];
+  const rawDeposits = Array.isArray(parsed.deposits) ? parsed.deposits : [];
+
   const cleanRentals = rawRentals.filter((rental) => !isLegacySolarRental(rental));
-  const cleanBills = parsed.bills.filter((bill) => !isLegacySolarBill(bill));
+  const hadWelcomeSeed = parsed.bills.some((b) => b.id === 'bill-welcome');
+  const cleanBills = parsed.bills.filter(
+    (bill) => !isLegacySolarBill(bill) && bill.id !== 'bill-welcome'
+  );
+  const cleanWithdrawals = rawWithdrawals.filter(
+    (w) => w.id !== 'wd-initial-1' && w.accountHolder !== 'CHAYAN KHAN'
+  );
+  const cleanDeposits = rawDeposits.filter((d) => d.id !== 'dep-initial-1');
 
   const removedSolarBills = parsed.bills.filter((bill) => isLegacySolarBill(bill));
   const removedInvestCost = removedSolarBills
@@ -165,15 +192,23 @@ function sanitizePortfolioData(parsed: Partial<UserPortfolio>): {
     .reduce((sum, bill) => sum + bill.amount, 0);
 
   const hasLegacySolarData =
-    cleanRentals.length !== rawRentals.length || removedSolarBills.length > 0;
+    cleanRentals.length !== rawRentals.length ||
+    removedSolarBills.length > 0 ||
+    hadWelcomeSeed ||
+    cleanWithdrawals.length !== rawWithdrawals.length ||
+    cleanDeposits.length !== rawDeposits.length;
 
   const cleanDividendTotal = cleanBills
     .filter((bill) => bill.type === 'dividend')
     .reduce((sum, bill) => sum + bill.amount, 0);
 
-  const nextBalance = hasLegacySolarData
+  let nextBalance = hasLegacySolarData
     ? parsed.balance + Math.max(0, removedInvestCost - removedDividendSum)
     : parsed.balance;
+
+  if (hadWelcomeSeed) {
+    nextBalance = Math.max(0, nextBalance - 1200);
+  }
 
   const nextTotalEarned = hasLegacySolarData
     ? cleanDividendTotal
@@ -186,12 +221,8 @@ function sanitizePortfolioData(parsed: Partial<UserPortfolio>): {
     totalEarned: nextTotalEarned,
     activeRentals: cleanRentals,
     bills: cleanBills,
-    withdrawals: Array.isArray(parsed.withdrawals)
-      ? parsed.withdrawals
-      : createInitialPortfolio().withdrawals,
-    deposits: Array.isArray(parsed.deposits)
-      ? parsed.deposits
-      : createInitialPortfolio().deposits,
+    withdrawals: cleanWithdrawals,
+    deposits: cleanDeposits,
   };
 
   return { sanitized, hasLegacySolarData };
@@ -218,28 +249,33 @@ function loadPortfolio(userId: string): UserPortfolio {
   }
 }
 
-function EvergreenLogo() {
+function EquinixLogo() {
   return (
     <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
       <svg
-        width="32"
+        width="30"
         height="24"
-        viewBox="0 0 36 26"
+        viewBox="0 0 36 28"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         aria-hidden="true"
       >
-        <rect x="1" y="2" width="34" height="22" rx="3" fill="#0d7a47" />
-        <rect x="4" y="5" width="28" height="16" rx="1.5" fill="#ffffff" />
         <path
-          d="M9 7V19M14 7V19M19 7V19M24 7V19M29 7V19"
-          stroke="#0d7a47"
-          strokeWidth="1.8"
+          d="M18 2L32 8.5V19.5L18 26L4 19.5V8.5L18 2Z"
+          stroke="#e11d48"
+          strokeWidth="2.4"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M9 17.5V10.5L13.5 13V19.5M18 21V8.5M22.5 19.5V13L27 10.5V17.5"
+          stroke="#e11d48"
+          strokeWidth="2.4"
           strokeLinecap="round"
+          strokeLinejoin="round"
         />
       </svg>
-      <span className="text-[20px] font-extrabold tracking-tight text-[#0d7a47]">
-        EVER<span className="text-[#10291a]">GREEN</span>
+      <span className="text-[20px] font-extrabold tracking-[0.14em] text-[#10291a]">
+        EQUINIX
       </span>
     </div>
   );
@@ -260,9 +296,10 @@ function BangladeshFlag() {
 interface ContainerPlanCardProps {
   plan: ContainerPlan;
   onInvest: (plan: ContainerPlan) => void;
+  priority?: boolean;
 }
 
-function ContainerPlanCard({ plan, onInvest }: ContainerPlanCardProps) {
+function ContainerPlanCard({ plan, onInvest, priority = false }: ContainerPlanCardProps) {
   return (
     <article className="rounded-[18px] bg-white p-4 shadow-[0_3px_14px_rgba(12,42,24,0.06)] sm:p-5">
       <div className="flex items-center gap-4 sm:gap-5">
@@ -270,6 +307,9 @@ function ContainerPlanCard({ plan, onInvest }: ContainerPlanCardProps) {
           <img
             src={plan.image}
             alt={plan.titleBn}
+            loading={priority ? 'eager' : 'lazy'}
+            decoding="async"
+            fetchPriority={priority ? 'high' : 'auto'}
             referrerPolicy="no-referrer"
             style={{ objectPosition: plan.imagePosition ?? 'center' }}
             className="h-full w-full object-cover"
@@ -348,16 +388,23 @@ export function EcoVoltDashboard({
   const [profileSubPageOpen, setProfileSubPageOpen] = useState(false);
   const [requestedProfileSheet, setRequestedProfileSheet] = useState<ProfileSheet>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
-
-  const hydratedPortfolioUserRef = useRef<string | null>(null);
+  const [boundBankCard, setBoundBankCard] = useState<BankCardInfo | null>(
+    () => loadProfileExtras(account.id).bankCard
+  );
+  const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>({
+    bkashNumber: '',
+    nagadNumber: '',
+    rocketNumber: '',
+    supportTelegram: '@Equinix_BD_Support',
+    supportWhatsapp: '',
+  });
 
   useEffect(() => {
     const localInitial = loadPortfolio(account.id);
-    hydratedPortfolioUserRef.current = null;
     setPortfolio(localInitial);
+    setBoundBankCard(loadProfileExtras(account.id).bankCard);
 
     if (!isSupabaseConfigured) {
-      hydratedPortfolioUserRef.current = account.id;
       return;
     }
 
@@ -374,15 +421,28 @@ export function EcoVoltDashboard({
             // Ignore storage quota errors
           }
         } else {
-          void savePortfolioToSupabase(account.id, localInitial);
+          const emptyPortfolio = createInitialPortfolio();
+          setPortfolio(emptyPortfolio);
+          void ensureInitialPortfolioInSupabase(account.id);
         }
-        hydratedPortfolioUserRef.current = account.id;
       })
       .catch(() => {
-        if (!cancelled) {
-          hydratedPortfolioUserRef.current = account.id;
-        }
+        // Keep local fallback state on transient failure
       });
+
+    loadExtrasFromSupabase(account.id)
+      .then((extras) => {
+        if (!cancelled && extras) {
+          setBoundBankCard(extras.bankCard);
+        }
+      })
+      .catch(() => {});
+
+    loadPaymentSettingsFromSupabase()
+      .then((settings) => {
+        if (!cancelled) setPaymentSettings(settings);
+      })
+      .catch(() => {});
 
     return () => {
       cancelled = true;
@@ -404,16 +464,6 @@ export function EcoVoltDashboard({
     } catch {
       // Ignore storage quota errors
     }
-
-    if (!isSupabaseConfigured || hydratedPortfolioUserRef.current !== account.id) {
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      void savePortfolioToSupabase(account.id, portfolio);
-    }, 350);
-
-    return () => window.clearTimeout(timer);
   }, [account.id, portfolio]);
 
   const activeDashboardSubPage = Boolean(
@@ -435,6 +485,18 @@ export function EcoVoltDashboard({
     }, 4800);
     return () => window.clearInterval(timer);
   }, [activeTab, hideMainChrome]);
+
+  // Idle-prefetch secondary hero slide images after critical first paint
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      HERO_SLIDES.slice(1).forEach((slide) => {
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = slide.image;
+      });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   // Ticker rotation (only when Home tab is visible)
   useEffect(() => {
@@ -479,7 +541,10 @@ export function EcoVoltDashboard({
           (bill) =>
             !bill.subtitle.includes('ভাগ্যের চাকা') &&
             !bill.title.includes('ভাগাভাগি') &&
-            !bill.title.includes('পয়েন্ট')
+            !bill.title.includes('পয়েন্ট') &&
+            !bill.title.includes('বেতন') &&
+            !bill.title.includes('পুরষ্কার') &&
+            !bill.subtitle.includes('টিম পুরস্কার')
         )
         .reduce((sum, bill) => sum + bill.amount, 0),
     [dividendHistory]
@@ -492,7 +557,10 @@ export function EcoVoltDashboard({
           (bill) =>
             bill.subtitle.includes('ভাগ্যের চাকা') ||
             bill.title.includes('ভাগাভাগি') ||
-            bill.title.includes('পয়েন্ট')
+            bill.title.includes('পয়েন্ট') ||
+            bill.title.includes('বেতন') ||
+            bill.title.includes('পুরষ্কার') ||
+            bill.subtitle.includes('টিম পুরস্কার')
         )
         .reduce((sum, bill) => sum + bill.amount, 0),
     [dividendHistory]
@@ -503,44 +571,69 @@ export function EcoVoltDashboard({
     containerProfitTotal + sharedProfitTotal
   );
 
-  const handleConfirmRecharge = (amount: number, method: string) => {
+  const handleConfirmRecharge = async (payload: {
+    amount: number;
+    method: string;
+    senderNumber: string;
+    trxId: string;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (isSupabaseConfigured) {
+      const res = await submitDepositRequestInSupabase(payload);
+      if (!res.ok || !res.portfolio) {
+        return { ok: false, error: res.error ?? 'রিচার্জ অনুরোধ জমা দেওয়া যায়নি।' };
+      }
+      setPortfolio(res.portfolio);
+      showToast('রিচার্জ অনুরোধ জমা হয়েছে (যাচাই প্রক্রিয়াধীন)।');
+      setMyBillTab('deposits');
+      return { ok: true };
+    }
+
     const now = new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
     const timestampPrefix = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(
       now.getDate()
     )}${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-    const randomSuffix = `${Math.floor(10000000 + Math.random() * 89999999)}${Math.floor(
-      10000000 + Math.random() * 89999999
-    )}`;
+    const randomSuffix = `${Math.floor(10000000 + Math.random() * 89999999)}`;
 
     const depositRecord: DepositRecord = {
       id: `dep_${Date.now()}`,
       orderNumber: `${timestampPrefix}${randomSuffix}`,
-      amount,
-      status: 'successful',
-      method,
+      amount: payload.amount,
+      status: 'pending',
+      method: payload.method,
+      senderNumber: payload.senderNumber,
+      trxId: payload.trxId,
       submittedAt: now.toISOString(),
     };
 
-    const bill: BillRecord = {
-      id: `bill_${Date.now()}`,
-      type: 'recharge',
-      title: `ব্যালেন্স রিচার্জ (${method})`,
-      subtitle: 'তাৎক্ষণিক ক্রেডিট সম্পন্ন',
-      amount,
-      createdAt: now.toISOString(),
-    };
     setPortfolio((prev) => ({
       ...prev,
-      balance: prev.balance + amount,
-      bills: [bill, ...prev.bills],
       deposits: [depositRecord, ...prev.deposits],
     }));
-    showToast(`${formatTaka(amount)} সফলভাবে রিচার্জ হয়েছে।`);
+    showToast('রিচার্জ অনুরোধ জমা হয়েছে (যাচাই প্রক্রিয়াধীন)।');
+    setMyBillTab('deposits');
+    return { ok: true };
   };
 
-  const handleConfirmInvest = (plan: ContainerPlan, units: number) => {
+  const handleConfirmInvest = async (
+    plan: ContainerPlan,
+    units: number
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (isSupabaseConfigured) {
+      const res = await investContainerPlanInSupabase(plan, units);
+      if (!res.ok || !res.portfolio) {
+        return { ok: false, error: res.error ?? 'বিনিয়োগ সম্পন্ন করা যায়নি।' };
+      }
+      setPortfolio(res.portfolio);
+      showToast(`${plan.code} বিনিয়োগ সফল হয়েছে!`);
+      setActiveTab('earnings');
+      return { ok: true };
+    }
+
     const cost = plan.unitPrice * units;
+    if (cost > portfolio.balance) {
+      return { ok: false, error: 'পর্যাপ্ত ব্যালেন্স নেই।' };
+    }
     const rental: ActiveRental = {
       id: `rent_${Date.now()}`,
       planId: plan.id,
@@ -570,9 +663,10 @@ export function EcoVoltDashboard({
     }));
     showToast(`${plan.code} বিনিয়োগ সফল হয়েছে!`);
     setActiveTab('earnings');
+    return { ok: true };
   };
 
-  const handleCollectDividend = (rentalId: string) => {
+  const handleCollectDividend = async (rentalId: string) => {
     const target = portfolio.activeRentals.find((r) => r.id === rentalId);
     if (!target || target.daysClaimed >= target.cycleDays) return;
 
@@ -580,6 +674,18 @@ export function EcoVoltDashboard({
     const remainingMs = getNextClaimRemainingMs(target, now);
     if (remainingMs > 0) {
       showToast(`পরবর্তী আয় সংগ্রহ করতে ${formatCountdown(remainingMs)} অপেক্ষা করুন।`);
+      return;
+    }
+
+    if (isSupabaseConfigured) {
+      const res = await collectDailyDividendInSupabase(rentalId);
+      if (!res.ok || !res.portfolio) {
+        showToast(res.error ?? 'লভ্যাংশ সংগ্রহ করা যায়নি।');
+        return;
+      }
+      setNowMs(Date.now());
+      setPortfolio(res.portfolio);
+      showToast(`${formatTaka(res.payout ?? target.dailyDividend * target.units)} লভ্যাংশ ব্যালেন্সে যোগ হয়েছে।`);
       return;
     }
 
@@ -609,27 +715,43 @@ export function EcoVoltDashboard({
     showToast(`${formatTaka(payout)} লভ্যাংশ ব্যালেন্সে যোগ হয়েছে।`);
   };
 
-  const handleConfirmWithdraw = (
+  const handleConfirmWithdraw = async (
     amount: number,
     walletNumber: string,
     method: string,
-    accountHolder: string
-  ) => {
+    accountHolder: string,
+    withdrawalPassword: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (isSupabaseConfigured) {
+      const res = await submitWithdrawalRequestInSupabase({
+        amount,
+        method,
+        accountNumber: walletNumber,
+        accountHolder,
+        withdrawalPassword,
+      });
+      if (!res.ok || !res.portfolio) {
+        return { ok: false, error: res.error ?? 'উত্তোলন অনুরোধ জমা দেওয়া যায়নি।' };
+      }
+      setPortfolio(res.portfolio);
+      showToast(`${formatTaka(amount)} উত্তোলনের অনুরোধ জমা হয়েছে।`);
+      setMyBillTab('withdrawals');
+      return { ok: true };
+    }
+
     const now = new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
     const timestampPrefix = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(
       now.getDate()
     )}${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-    const randomSuffix = `${Math.floor(10000000 + Math.random() * 89999999)}${Math.floor(
-      10000000 + Math.random() * 89999999
-    )}`;
+    const randomSuffix = `${Math.floor(10000000 + Math.random() * 89999999)}`;
 
     const withdrawalRecord: WithdrawalRecord = {
       id: `wd_${Date.now()}`,
       orderNumber: `${timestampPrefix}${randomSuffix}`,
       amount,
-      auditStatus: 'successful',
-      accountStatus: 'deposit_successful',
+      auditStatus: 'pending',
+      accountStatus: 'processing',
       method,
       accountNumber: walletNumber,
       accountHolder,
@@ -651,8 +773,9 @@ export function EcoVoltDashboard({
       bills: [bill, ...prev.bills],
       withdrawals: [withdrawalRecord, ...prev.withdrawals],
     }));
-    showToast(`${formatTaka(amount)} উত্তোলন সফল হয়েছে।`);
+    showToast(`${formatTaka(amount)} উত্তোলনের অনুরোধ জমা হয়েছে।`);
     setMyBillTab('withdrawals');
+    return { ok: true };
   };
 
   const handleCreditBonus = (amount: number, title: string, subtitle = 'ভাগ্যের চাকা পুরস্কার') => {
@@ -712,56 +835,126 @@ export function EcoVoltDashboard({
       </AnimatePresence>
 
       {rechargeOpen ? (
-        <RechargeModal
-          open={rechargeOpen}
-          onClose={() => setRechargeOpen(false)}
-          balance={portfolio.balance}
-          onConfirmRecharge={handleConfirmRecharge}
-        />
+        <Suspense
+          fallback={
+            <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#f3f8f4]">
+              <Loader2 className="h-6 w-6 animate-spin text-[#0d7a47]" aria-hidden="true" />
+            </div>
+          }
+        >
+          <RechargeModal
+            open={rechargeOpen}
+            onClose={() => setRechargeOpen(false)}
+            balance={portfolio.balance}
+            paymentSettings={paymentSettings}
+            onConfirmRecharge={handleConfirmRecharge}
+          />
+        </Suspense>
       ) : withdrawOpen ? (
-        <WithdrawModal
-          open={withdrawOpen}
-          onClose={() => setWithdrawOpen(false)}
-          balance={portfolio.balance}
-          boundBankCard={loadProfileExtras(account.id).bankCard}
-          expectedWithdrawalPassword={account.withdrawalPassword}
-          onOpenBindBank={() => {
-            setWithdrawOpen(false);
-            setActiveTab('user');
-            setRequestedProfileSheet('bank');
-          }}
-          onConfirmWithdraw={handleConfirmWithdraw}
-        />
+        <Suspense
+          fallback={
+            <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#f3f8f4]">
+              <Loader2 className="h-6 w-6 animate-spin text-[#0d7a47]" aria-hidden="true" />
+            </div>
+          }
+        >
+          <WithdrawModal
+            open={withdrawOpen}
+            onClose={() => setWithdrawOpen(false)}
+            balance={portfolio.balance}
+            boundBankCard={boundBankCard}
+            expectedWithdrawalPassword={account.withdrawalPassword}
+            onOpenBindBank={() => {
+              setWithdrawOpen(false);
+              setActiveTab('user');
+              setRequestedProfileSheet('bank');
+            }}
+            onConfirmWithdraw={handleConfirmWithdraw}
+          />
+        </Suspense>
       ) : selectedPlan ? (
-        <InvestModal
-          plan={selectedPlan}
-          balance={portfolio.balance}
-          onClose={() => setSelectedPlan(null)}
-          onConfirmInvest={handleConfirmInvest}
-          onOpenRecharge={() => setRechargeOpen(true)}
-        />
+        <Suspense
+          fallback={
+            <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#f3f8f4]">
+              <Loader2 className="h-6 w-6 animate-spin text-[#0d7a47]" aria-hidden="true" />
+            </div>
+          }
+        >
+          <InvestModal
+            plan={selectedPlan}
+            balance={portfolio.balance}
+            onClose={() => setSelectedPlan(null)}
+            onConfirmInvest={handleConfirmInvest}
+            onOpenRecharge={() => setRechargeOpen(true)}
+          />
+        </Suspense>
       ) : shareOpen ? (
-        <ShareModal open={shareOpen} onClose={() => setShareOpen(false)} username={account.username} />
+        <Suspense
+          fallback={
+            <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#f3f8f4]">
+              <Loader2 className="h-6 w-6 animate-spin text-[#0d7a47]" aria-hidden="true" />
+            </div>
+          }
+        >
+          <ShareModal
+            open={shareOpen}
+            onClose={() => setShareOpen(false)}
+            referralCode={account.referralCode || deriveReferralCode(account.id)}
+          />
+        </Suspense>
       ) : announcementModalOpen ? (
-        <AnnouncementModal
-          open={announcementModalOpen}
-          onClose={() => setAnnouncementModalOpen(false)}
-          announcements={ANNOUNCEMENTS}
-          selectedId={selectedAnnouncementId}
-          onSelect={(id) => setSelectedAnnouncementId(id || null)}
-        />
+        <Suspense
+          fallback={
+            <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#f3f8f4]">
+              <Loader2 className="h-6 w-6 animate-spin text-[#0d7a47]" aria-hidden="true" />
+            </div>
+          }
+        >
+          <AnnouncementModal
+            open={announcementModalOpen}
+            onClose={() => setAnnouncementModalOpen(false)}
+            announcements={ANNOUNCEMENTS}
+            selectedId={selectedAnnouncementId}
+            onSelect={(id) => setSelectedAnnouncementId(id || null)}
+          />
+        </Suspense>
       ) : supportChannel ? (
-        <SupportModal channel={supportChannel} onClose={() => setSupportChannel(null)} />
+        <Suspense
+          fallback={
+            <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#f3f8f4]">
+              <Loader2 className="h-6 w-6 animate-spin text-[#0d7a47]" aria-hidden="true" />
+            </div>
+          }
+        >
+          <SupportModal
+            channel={supportChannel}
+            paymentSettings={paymentSettings}
+            onSendMessage={async (ch, msg) => {
+              const ok = await sendSupportMessageToSupabase(account.id, ch, msg);
+              if (!ok) showToast('বার্তা পাঠানো যায়নি। আবার চেষ্টা করুন।');
+              return ok;
+            }}
+            onClose={() => setSupportChannel(null)}
+          />
+        </Suspense>
       ) : myBillTab ? (
-        <MyBillView
-          key={myBillTab}
-          initialTab={myBillTab}
-          withdrawals={portfolio.withdrawals}
-          deposits={portfolio.deposits}
-          onBack={() => setMyBillTab(null)}
-          onRequestWithdraw={() => setWithdrawOpen(true)}
-          onRequestRecharge={() => setRechargeOpen(true)}
-        />
+        <Suspense
+          fallback={
+            <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#f3f8f4]">
+              <Loader2 className="h-6 w-6 animate-spin text-[#0d7a47]" aria-hidden="true" />
+            </div>
+          }
+        >
+          <MyBillView
+            key={myBillTab}
+            initialTab={myBillTab}
+            withdrawals={portfolio.withdrawals}
+            deposits={portfolio.deposits}
+            onBack={() => setMyBillTab(null)}
+            onRequestWithdraw={() => setWithdrawOpen(true)}
+            onRequestRecharge={() => setRechargeOpen(true)}
+          />
+        </Suspense>
       ) : (
         <>
           {/* Sticky Top App Bar */}
@@ -777,7 +970,7 @@ export function EcoVoltDashboard({
                   onClick={() => setActiveTab('home')}
                   className="cursor-pointer focus-visible:outline-none"
                 >
-                  <EvergreenLogo />
+                  <EquinixLogo />
                 </button>
 
           {/* Desktop 5-link Navigation */}
@@ -851,6 +1044,9 @@ export function EcoVoltDashboard({
                         key={slide.id}
                         src={slide.image}
                         alt={slide.caption}
+                        loading={idx === 0 || idx === slideIndex ? 'eager' : 'lazy'}
+                        decoding="async"
+                        fetchPriority={idx === 0 ? 'high' : 'auto'}
                         referrerPolicy="no-referrer"
                         style={{ objectPosition: slide.position }}
                         className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-500 ${
@@ -989,7 +1185,7 @@ export function EcoVoltDashboard({
               <div className="space-y-4 lg:col-span-5">
                 {/* Rent Section Header */}
                 <div className="flex items-center justify-between px-1">
-                  <h2 className="text-[18px] font-semibold text-[#10291a]">কন্টেইনার ভাড়া</h2>
+                  <h2 className="text-[18px] font-semibold text-[#10291a]">সার্ভার ও ফ্যাসিলিটি প্যাকেজ</h2>
                   <button
                     type="button"
                     onClick={() => setActiveTab('rent')}
@@ -999,13 +1195,13 @@ export function EcoVoltDashboard({
                   </button>
                 </div>
 
-                {/* Flagship Evergreen Container Plan Card */}
-                <ContainerPlanCard plan={CONTAINER_PLANS[0]} onInvest={setSelectedPlan} />
+                {/* Flagship Facility Plan Card */}
+                <ContainerPlanCard plan={CONTAINER_PLANS[0]} onInvest={setSelectedPlan} priority />
               </div>
             </motion.div>
           )}
 
-          {/* TAB 2: RENT (All Evergreen Container Plans) */}
+          {/* TAB 2: RENT (All Facility Plans) */}
           {activeTab === 'rent' && (
             <motion.div
               key="tab-rent"
@@ -1018,10 +1214,10 @@ export function EcoVoltDashboard({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h1 className="text-2xl font-semibold text-[#10291a]">
-                    কন্টেইনার ভাড়া
+                    সার্ভার ও ফ্যাসিলিটি প্যাকেজ
                   </h1>
                   <p className="mt-0.5 text-sm text-[#54705e]">
-                    এভারগ্রিন কন্টেইনার ইউনিট বেছে নিন এবং প্রতিদিন নিশ্চিত লভ্যাংশ সংগ্রহ করুন
+                    আপনার পছন্দের ডাটা সেন্টার ও কুলিং ইউনিট বেছে নিন এবং প্রতিদিন নিশ্চিত লভ্যাংশ সংগ্রহ করুন
                   </p>
                 </div>
                 <button
@@ -1085,15 +1281,15 @@ export function EcoVoltDashboard({
                   </div>
                   <h2 className="text-lg font-bold text-[#10291a]">এখনো কোনো সক্রিয় ইউনিট নেই</h2>
                   <p className="mx-auto mt-1.5 max-w-sm text-sm text-[#567160]">
-                    দৈনিক লভ্যাংশ শুরু করতে EMCU-20FT অথবা আপনার পছন্দের এভারগ্রিন কন্টেইনার ইউনিট
-                    ভাড়া নিন।
+                    দৈনিক লভ্যাংশ শুরু করতে Cooling System অথবা আপনার পছন্দের সার্ভার ও ফ্যাসিলিটি
+                    প্যাকেজ নির্বাচন করুন।
                   </p>
                   <button
                     type="button"
                     onClick={() => setActiveTab('rent')}
                     className="mt-5 h-[48px] cursor-pointer rounded-full bg-[#15945b] px-7 text-sm font-bold text-white transition-colors hover:bg-[#117e4d]"
                   >
-                    কন্টেইনার ইউনিট দেখুন
+                    প্যাকেজসমূহ দেখুন
                   </button>
                 </div>
               ) : (
@@ -1107,7 +1303,8 @@ export function EcoVoltDashboard({
                       Math.round((rental.daysClaimed / rental.cycleDays) * 100)
                     );
                     const dailyTotal = rental.dailyDividend * rental.units;
-                    const thumbSrc = rental.image || EVERGREEN_CONTAINER_IMAGE;
+                    const matchedPlan = CONTAINER_PLANS.find((p) => p.id === rental.planId);
+                    const thumbSrc = matchedPlan?.image || EVERGREEN_CONTAINER_IMAGE;
 
                     return (
                       <article
@@ -1118,8 +1315,10 @@ export function EcoVoltDashboard({
                           <img
                             src={thumbSrc}
                             alt={rental.code}
+                            loading="lazy"
+                            decoding="async"
                             referrerPolicy="no-referrer"
-                            className="h-16 w-20 shrink-0 rounded-xl object-cover"
+                            className="h-16 w-20 shrink-0 rounded-xl bg-[#eef5f0] object-cover"
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
@@ -1202,7 +1401,7 @@ export function EcoVoltDashboard({
 
                 <div className="mt-4 grid grid-cols-2 gap-4 border-t border-[#eef3ef] pt-4">
                   <div>
-                    <p className="text-xs text-[#5d7767]">কন্টেইনার লভ্যাংশ</p>
+                    <p className="text-xs text-[#5d7767]">প্যাকেজ লভ্যাংশ</p>
                     <p className="mt-1 text-[17px] font-bold tabular-nums text-[#10291a]">
                       {formatTaka(containerProfitTotal)}
                     </p>
@@ -1230,7 +1429,7 @@ export function EcoVoltDashboard({
                       এখনো কোনো লভ্যাংশ যুক্ত হয়নি
                     </p>
                     <p className="mx-auto mt-1 max-w-xs text-xs text-[#5d7767]">
-                      কন্টেইনার ভাড়ার দৈনিক লাভ বা ভাগাভাগি মুনাফা যুক্ত হলে এখানে দেখাবে।
+                      প্যাকেজের দৈনিক লাভ বা ভাগাভাগি মুনাফা যুক্ত হলে এখানে দেখাবে।
                     </p>
                   </div>
                 ) : (
@@ -1274,26 +1473,52 @@ export function EcoVoltDashboard({
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.16 }}
             >
-              <UserProfileView
-                account={account}
-                portfolio={portfolio}
-                requestedSheet={requestedProfileSheet}
-                onClearRequestedSheet={() => setRequestedProfileSheet(null)}
-                onOpenRecharge={() => setRechargeOpen(true)}
-                onOpenWithdraw={() => setWithdrawOpen(true)}
-                onOpenBills={() => setMyBillTab('withdrawals')}
-                onOpenShare={() => setShareOpen(true)}
-                onCreditBonus={handleCreditBonus}
-                onUpdateWithdrawalPassword={async (pwd, currentLoginPass) => {
-                  const res = await onUpdateWithdrawalPassword(pwd, currentLoginPass);
-                  if (res.ok) {
-                    showToast('উত্তোলন পাসওয়ার্ড হালনাগাদ হয়েছে।');
-                  }
-                  return res;
-                }}
-                onSubPageChange={setProfileSubPageOpen}
-                onLogout={onLogout}
-              />
+              <Suspense
+                fallback={
+                  <div className="flex min-h-[50vh] w-full items-center justify-center">
+                    <Loader2 className="h-6 w-6 animate-spin text-[#0d7a47]" aria-hidden="true" />
+                  </div>
+                }
+              >
+                <UserProfileView
+                  account={account}
+                  portfolio={portfolio}
+                  paymentSettings={paymentSettings}
+                  requestedSheet={requestedProfileSheet}
+                  onClearRequestedSheet={() => setRequestedProfileSheet(null)}
+                  onOpenRecharge={() => setRechargeOpen(true)}
+                  onOpenWithdraw={() => setWithdrawOpen(true)}
+                  onOpenBills={() => setMyBillTab('withdrawals')}
+                  onOpenShare={() => setShareOpen(true)}
+                  onCreditBonus={handleCreditBonus}
+                  onPortfolioUpdated={(nextPortfolio) => {
+                    setPortfolio(nextPortfolio);
+                  }}
+                  onBankCardUpdated={(card) => {
+                    setBoundBankCard(card);
+                  }}
+                  onPaymentSettingsUpdated={(nextSettings) => {
+                    setPaymentSettings(nextSettings);
+                  }}
+                  onRefreshRemotePortfolio={async () => {
+                    if (!isSupabaseConfigured) return;
+                    const remote = await loadPortfolioFromSupabase(account.id);
+                    if (remote) {
+                      const { sanitized } = sanitizePortfolioData(remote);
+                      setPortfolio(sanitized);
+                    }
+                  }}
+                  onUpdateWithdrawalPassword={async (pwd, currentLoginPass) => {
+                    const res = await onUpdateWithdrawalPassword(pwd, currentLoginPass);
+                    if (res.ok) {
+                      showToast('উত্তোলন পাসওয়ার্ড হালনাগাদ হয়েছে।');
+                    }
+                    return res;
+                  }}
+                  onSubPageChange={setProfileSubPageOpen}
+                  onLogout={onLogout}
+                />
+              </Suspense>
             </motion.div>
           )}
         </AnimatePresence>
