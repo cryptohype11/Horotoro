@@ -625,6 +625,7 @@ export function EcoVoltDashboard({
         return { ok: false, error: res.error ?? 'বিনিয়োগ সম্পন্ন করা যায়নি।' };
       }
       setPortfolio(res.portfolio);
+      setMyBillTab(null);
       showToast(`${plan.code} বিনিয়োগ সফল হয়েছে!`);
       setActiveTab('earnings');
       return { ok: true };
@@ -661,6 +662,7 @@ export function EcoVoltDashboard({
       activeRentals: [rental, ...prev.activeRentals],
       bills: [bill, ...prev.bills],
     }));
+    setMyBillTab(null);
     showToast(`${plan.code} বিনিয়োগ সফল হয়েছে!`);
     setActiveTab('earnings');
     return { ok: true };
@@ -804,13 +806,16 @@ export function EcoVoltDashboard({
     { id: 'user', label: 'অ্যাকাউন্ট', icon: User },
   ];
 
-  const formatTime = (iso: string) =>
-    new Intl.DateTimeFormat('bn-BD', {
+  const formatTime = (iso: string) => {
+    const parsed = new Date(iso);
+    if (Number.isNaN(parsed.getTime())) return '—';
+    return new Intl.DateTimeFormat('bn-BD', {
       day: 'numeric',
       month: 'short',
       hour: '2-digit',
       minute: '2-digit',
-    }).format(new Date(iso));
+    }).format(parsed);
+  };
 
   return (
     <div
@@ -866,6 +871,8 @@ export function EcoVoltDashboard({
             expectedWithdrawalPassword={account.withdrawalPassword}
             onOpenBindBank={() => {
               setWithdrawOpen(false);
+              setMyBillTab(null);
+              setSelectedPlan(null);
               setActiveTab('user');
               setRequestedProfileSheet('bank');
             }}

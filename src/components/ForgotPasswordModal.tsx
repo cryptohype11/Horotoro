@@ -121,7 +121,6 @@ export function ForgotPasswordModal({
         setError('পাসওয়ার্ড হালনাগাদ করা যায়নি। আবার চেষ্টা করুন।');
         return;
       }
-      onRecoveryComplete?.();
       setCustomDoneMessage(t.forgotModal.successMessage);
       setStep('done');
       return;

@@ -100,22 +100,22 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
   useEffect(() => {
     setReferralCode(account.referralCode || deriveReferralCode(account.id));
 
+    let cancelled = false;
+
     if (!isSupabaseConfigured) {
       setMembers([]);
       setIsLoadingTeam(false);
     } else {
-      let cancelledTeam = false;
       setIsLoadingTeam(true);
       fetchMyTeamFromSupabase()
         .then((res) => {
-          if (cancelledTeam || !res) return;
+          if (cancelled || !res) return;
           if (res.code) setReferralCode(res.code);
           setMembers(res.members);
         })
         .finally(() => {
-          if (!cancelledTeam) setIsLoadingTeam(false);
+          if (!cancelled) setIsLoadingTeam(false);
         });
-      void cancelledTeam;
     }
 
     let localClaims: Record<string, boolean> = {};
@@ -134,7 +134,6 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
       return;
     }
 
-    let cancelled = false;
     loadTeamClaimsFromSupabase(account.id)
       .then((remote) => {
         if (cancelled) return;
@@ -344,7 +343,7 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
   }, [members]);
 
   const filteredMembers = useMemo(() => {
-    const q = searchQuery.trim();
+    const q = searchQuery.trim().replace(/^id\s*:?\s*/i, '');
     return members.filter((m) => m.lv === filterTier && (!q || m.id.includes(q)));
   }, [members, filterTier, searchQuery]);
 

@@ -209,7 +209,7 @@ export const translations: Record<Language, TranslationBundle> = {
     },
   },
   en: {
-    brandName: 'Emerald Meadow',
+    brandName: 'Equinix',
     heroTitle: 'Calm, protected access to your account',
     heroSubtitle:
       'Dual-layer login and withdrawal password protection keeps your profile and financial credentials safeguarded.',

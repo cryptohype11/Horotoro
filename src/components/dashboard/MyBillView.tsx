@@ -22,6 +22,7 @@ function formatAmountPlain(amount: number): string {
 
 function formatSubmissionTime(iso: string): string {
   const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
   const pad = (n: number) => String(n).padStart(2, '0');
   const day = pad(date.getDate());
   const month = pad(date.getMonth() + 1);
@@ -63,10 +64,29 @@ export function MyBillView({
   );
 
   const handleCopyOrder = async (id: string, orderNumber: string) => {
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(orderNumber);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(orderNumber);
+        copied = true;
+      }
     } catch {
-      // Ignore if clipboard unavailable
+      copied = false;
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = orderNumber;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      } catch {
+        // Ignore if clipboard unavailable
+      }
     }
     setCopiedId(id);
     window.setTimeout(() => {

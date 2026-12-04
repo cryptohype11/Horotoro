@@ -339,12 +339,22 @@ create or replace function public.get_email_by_username(p_username text)
 returns text
 language sql
 security definer
-set search_path = public
+set search_path = public, auth
 as $$
-  select email
-  from public.profiles
-  where lower(username) = lower(trim(p_username))
-  limit 1;
+  select coalesce(
+    (
+      select email
+      from public.profiles
+      where lower(trim(username)) = lower(trim(p_username))
+      limit 1
+    ),
+    (
+      select email
+      from auth.users
+      where lower(trim(coalesce(raw_user_meta_data->>'username', ''))) = lower(trim(p_username))
+      limit 1
+    )
+  );
 $$;
 
 grant execute on function public.get_email_by_username(text) to anon, authenticated;

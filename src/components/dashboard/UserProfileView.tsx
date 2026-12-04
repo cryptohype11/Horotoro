@@ -283,6 +283,15 @@ export function UserProfileView({
   const [wheelRotation, setWheelRotation] = useState(0);
   const [isSpinning, setIsSpinning] = useState(false);
   const [spinResult, setSpinResult] = useState<string | null>(null);
+  const spinTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (spinTimerRef.current) {
+        window.clearTimeout(spinTimerRef.current);
+      }
+    };
+  }, []);
 
   // Points converter state
   const [pointsInput, setPointsInput] = useState('');
@@ -526,7 +535,8 @@ export function UserProfileView({
       const nextRotation = wheelRotation + 1440 + targetOffset - (wheelRotation % 360);
       setWheelRotation(nextRotation);
 
-      window.setTimeout(() => {
+      if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
+      spinTimerRef.current = window.setTimeout(() => {
         setExtras((prev) => ({
           ...prev,
           points: res.points ?? prev.points,
@@ -556,7 +566,8 @@ export function UserProfileView({
     const nextRotation = wheelRotation + 1440 + targetOffset - (wheelRotation % 360);
     setWheelRotation(nextRotation);
 
-    window.setTimeout(() => {
+    if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
+    spinTimerRef.current = window.setTimeout(() => {
       const won = WHEEL_PRIZES[prizeIdx];
       setExtras((prev) => ({
         ...prev,
@@ -1391,10 +1402,29 @@ export function UserProfileView({
               <button
                 type="button"
                 onClick={async () => {
+                  let ok = false;
                   try {
-                    await navigator.clipboard.writeText(shareInviteLink);
+                    if (navigator.clipboard?.writeText) {
+                      await navigator.clipboard.writeText(shareInviteLink);
+                      ok = true;
+                    }
                   } catch {
-                    // Fallback ignored
+                    ok = false;
+                  }
+                  if (!ok) {
+                    try {
+                      const ta = document.createElement('textarea');
+                      ta.value = shareInviteLink;
+                      ta.setAttribute('readonly', '');
+                      ta.style.position = 'fixed';
+                      ta.style.opacity = '0';
+                      document.body.appendChild(ta);
+                      ta.select();
+                      document.execCommand('copy');
+                      ta.remove();
+                    } catch {
+                      // Ignore fallback errors
+                    }
                   }
                   setCommissionLinkCopied(true);
                   window.setTimeout(() => setCommissionLinkCopied(false), 2000);

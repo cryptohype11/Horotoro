@@ -19,6 +19,30 @@ import { formatTaka } from '../../data/containerData';
 import type { BankCardInfo } from '../../lib/profileExtras';
 import type { PaymentSettings } from '../../lib/supabase';
 
+async function copyToClipboardSafe(text: string): Promise<void> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+  } catch {
+    // Fall through to execCommand
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  } catch {
+    // Ignore clipboard unavailability
+  }
+}
+
 interface ModalShellProps {
   open: boolean;
   onClose: () => void;
@@ -125,11 +149,7 @@ export function RechargeModal({
 
   const handleCopyMerchant = async () => {
     if (!merchantNumber) return;
-    try {
-      await navigator.clipboard.writeText(merchantNumber);
-    } catch {
-      // Ignore clipboard unavailability
-    }
+    await copyToClipboardSafe(merchantNumber);
     setCopiedNum(true);
     window.setTimeout(() => setCopiedNum(false), 1800);
   };
@@ -534,7 +554,12 @@ export function WithdrawModal({
       setError('আপনার বর্তমান ব্যালেন্স পর্যাপ্ত নয়।');
       return;
     }
-    if (expectedWithdrawalPassword && withdrawalPass.trim() !== expectedWithdrawalPassword) {
+    const cleanPass = withdrawalPass.trim();
+    if (!/^\d{6}$/.test(cleanPass)) {
+      setError('সঠিক ৬ ডিজিটের উত্তোলন পাসওয়ার্ড লিখুন।');
+      return;
+    }
+    if (expectedWithdrawalPassword && cleanPass !== expectedWithdrawalPassword) {
       setError('উত্তোলন পাসওয়ার্ড সঠিক নয়।');
       return;
     }
@@ -709,25 +734,15 @@ export function ShareModal({ open, onClose, referralCode }: ShareModalProps) {
   }, [open, inviteLink]);
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(inviteLink);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    }
+    await copyToClipboardSafe(inviteLink);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2000);
   };
 
   const handleCopyCode = async () => {
-    try {
-      await navigator.clipboard.writeText(referralCode);
-      setCodeCopied(true);
-      window.setTimeout(() => setCodeCopied(false), 2000);
-    } catch {
-      setCodeCopied(true);
-      window.setTimeout(() => setCodeCopied(false), 2000);
-    }
+    await copyToClipboardSafe(referralCode);
+    setCodeCopied(true);
+    window.setTimeout(() => setCodeCopied(false), 2000);
   };
 
   return (
