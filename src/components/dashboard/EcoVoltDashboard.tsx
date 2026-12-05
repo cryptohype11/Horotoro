@@ -53,6 +53,10 @@ import {
   type ProfileSheet,
   loadProfileExtras,
 } from '../../lib/profileExtras';
+import {
+  loadPersistedDashboardNav,
+  savePersistedDashboardNav,
+} from '../../lib/navPersistence';
 import type { BillSubTab } from './MyBillView';
 
 const AnnouncementModal = lazy(() =>
@@ -370,22 +374,41 @@ export function EcoVoltDashboard({
   onUpdateLoginPassword,
   onLogout,
 }: EcoVoltDashboardProps) {
-  const [activeTab, setActiveTab] = useState<DashboardTab>('home');
+  const [initialNav] = useState(() =>
+    loadPersistedDashboardNav(account.id, Boolean(account.isAdmin))
+  );
+  const [activeTab, setActiveTab] = useState<DashboardTab>(initialNav.activeTab);
   const [slideIndex, setSlideIndex] = useState(0);
   const [tickerIndex, setTickerIndex] = useState(0);
   const [portfolio, setPortfolio] = useState<UserPortfolio>(() => loadPortfolio(account.id));
   const [toast, setToast] = useState<string | null>(null);
+  const [collectingRentalId, setCollectingRentalId] = useState<string | null>(null);
 
   // Full-page sub-screens (no overlay popups)
-  const [rechargeOpen, setRechargeOpen] = useState(false);
-  const [withdrawOpen, setWithdrawOpen] = useState(false);
-  const [shareOpen, setShareOpen] = useState(false);
-  const [selectedPlan, setSelectedPlan] = useState<ContainerPlan | null>(null);
-  const [announcementModalOpen, setAnnouncementModalOpen] = useState(false);
-  const [selectedAnnouncementId, setSelectedAnnouncementId] = useState<string | null>(null);
-  const [supportChannel, setSupportChannel] = useState<'telegram' | 'whatsapp' | null>(null);
-  const [myBillTab, setMyBillTab] = useState<BillSubTab | null>(null);
-  const [profileSubPageOpen, setProfileSubPageOpen] = useState(false);
+  const [rechargeOpen, setRechargeOpen] = useState(initialNav.rechargeOpen);
+  const [withdrawOpen, setWithdrawOpen] = useState(initialNav.withdrawOpen);
+  const [shareOpen, setShareOpen] = useState(initialNav.shareOpen);
+  const [selectedPlan, setSelectedPlan] = useState<ContainerPlan | null>(() =>
+    initialNav.selectedPlanId
+      ? CONTAINER_PLANS.find((p) => p.id === initialNav.selectedPlanId) ?? null
+      : null
+  );
+  const [announcementModalOpen, setAnnouncementModalOpen] = useState(
+    initialNav.announcementModalOpen
+  );
+  const [selectedAnnouncementId, setSelectedAnnouncementId] = useState<string | null>(
+    initialNav.selectedAnnouncementId
+  );
+  const [supportChannel, setSupportChannel] = useState<'telegram' | 'whatsapp' | null>(
+    initialNav.supportChannel
+  );
+  const [myBillTab, setMyBillTab] = useState<BillSubTab | null>(initialNav.myBillTab);
+  const [profileSubPageOpen, setProfileSubPageOpen] = useState(
+    () => initialNav.activeTab === 'user' && Boolean(initialNav.profileSheet)
+  );
+  const [activeProfileSheet, setActiveProfileSheet] = useState<ProfileSheet>(
+    initialNav.profileSheet
+  );
   const [requestedProfileSheet, setRequestedProfileSheet] = useState<ProfileSheet>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [boundBankCard, setBoundBankCard] = useState<BankCardInfo | null>(
@@ -465,6 +488,40 @@ export function EcoVoltDashboard({
       // Ignore storage quota errors
     }
   }, [account.id, portfolio]);
+
+  useEffect(() => {
+    savePersistedDashboardNav(account.id, {
+      activeTab,
+      rechargeOpen,
+      withdrawOpen,
+      shareOpen,
+      selectedPlanId: selectedPlan?.id ?? null,
+      announcementModalOpen,
+      selectedAnnouncementId,
+      supportChannel,
+      myBillTab,
+      profileSheet: activeTab === 'user' ? activeProfileSheet : null,
+    });
+  }, [
+    account.id,
+    activeTab,
+    rechargeOpen,
+    withdrawOpen,
+    shareOpen,
+    selectedPlan,
+    announcementModalOpen,
+    selectedAnnouncementId,
+    supportChannel,
+    myBillTab,
+    activeProfileSheet,
+  ]);
+
+  const handleSelectMainTab = (tab: DashboardTab) => {
+    setActiveTab(tab);
+    if (tab !== 'user') {
+      setActiveProfileSheet(null);
+    }
+  };
 
   const activeDashboardSubPage = Boolean(
     rechargeOpen ||
@@ -669,6 +726,7 @@ export function EcoVoltDashboard({
   };
 
   const handleCollectDividend = async (rentalId: string) => {
+    if (collectingRentalId) return;
     const target = portfolio.activeRentals.find((r) => r.id === rentalId);
     if (!target || target.daysClaimed >= target.cycleDays) return;
 
@@ -680,7 +738,9 @@ export function EcoVoltDashboard({
     }
 
     if (isSupabaseConfigured) {
+      setCollectingRentalId(rentalId);
       const res = await collectDailyDividendInSupabase(rentalId);
+      setCollectingRentalId(null);
       if (!res.ok || !res.portfolio) {
         showToast(res.error ?? 'লভ্যাংশ সংগ্রহ করা যায়নি।');
         return;
@@ -953,10 +1013,10 @@ export function EcoVoltDashboard({
           }
         >
           <MyBillView
-            key={myBillTab}
             initialTab={myBillTab}
             withdrawals={portfolio.withdrawals}
             deposits={portfolio.deposits}
+            onTabChange={(tab) => setMyBillTab(tab)}
             onBack={() => setMyBillTab(null)}
             onRequestWithdraw={() => setWithdrawOpen(true)}
             onRequestRecharge={() => setRechargeOpen(true)}
@@ -974,7 +1034,7 @@ export function EcoVoltDashboard({
               <div className="mx-auto flex h-[58px] w-full max-w-6xl items-center justify-between gap-6 px-4 sm:px-6">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('home')}
+                  onClick={() => handleSelectMainTab('home')}
                   className="cursor-pointer focus-visible:outline-none"
                 >
                   <EquinixLogo />
@@ -988,7 +1048,7 @@ export function EcoVoltDashboard({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => handleSelectMainTab(item.id)}
                   className={`relative h-[58px] cursor-pointer text-[14.5px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     active ? 'text-[#0c9c5c]' : 'text-[#486352] hover:text-[#10291a]'
                   }`}
@@ -1491,8 +1551,10 @@ export function EcoVoltDashboard({
                   account={account}
                   portfolio={portfolio}
                   paymentSettings={paymentSettings}
+                  initialSheet={activeProfileSheet}
                   requestedSheet={requestedProfileSheet}
                   onClearRequestedSheet={() => setRequestedProfileSheet(null)}
+                  onSheetChange={setActiveProfileSheet}
                   onOpenRecharge={() => setRechargeOpen(true)}
                   onOpenWithdraw={() => setWithdrawOpen(true)}
                   onOpenBills={() => setMyBillTab('withdrawals')}
@@ -1567,7 +1629,7 @@ export function EcoVoltDashboard({
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setActiveTab(item.id)}
+                    onClick={() => handleSelectMainTab(item.id)}
                     className={`relative flex h-full cursor-pointer flex-col items-center justify-center gap-1 transition-colors focus-visible:outline-none ${
                       active ? 'text-[#0c9c5c]' : 'text-[#6e8577] hover:text-[#183825]'
                     }`}

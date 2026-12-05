@@ -8,6 +8,7 @@ interface MyBillViewProps {
   initialTab?: BillSubTab;
   withdrawals: WithdrawalRecord[];
   deposits: DepositRecord[];
+  onTabChange?: (tab: BillSubTab) => void;
   onBack: () => void;
   onRequestWithdraw: () => void;
   onRequestRecharge: () => void;
@@ -47,12 +48,18 @@ export function MyBillView({
   initialTab = 'withdrawals',
   withdrawals,
   deposits,
+  onTabChange,
   onBack,
   onRequestWithdraw,
   onRequestRecharge,
 }: MyBillViewProps) {
   const [subTab, setSubTab] = useState<BillSubTab>(initialTab);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const selectSubTab = (tab: BillSubTab) => {
+    setSubTab(tab);
+    onTabChange?.(tab);
+  };
 
   const completedWithdrawals = withdrawals.filter(
     (record) =>
@@ -116,7 +123,7 @@ export function MyBillView({
           <div className="mx-auto grid w-full max-w-2xl grid-cols-2">
             <button
               type="button"
-              onClick={() => setSubTab('withdrawals')}
+              onClick={() => selectSubTab('withdrawals')}
               className={`relative flex h-[48px] cursor-pointer items-center justify-center text-[15px] font-bold transition-colors whitespace-nowrap ${
                 subTab === 'withdrawals'
                   ? 'text-[#15945b]'
@@ -131,7 +138,7 @@ export function MyBillView({
 
             <button
               type="button"
-              onClick={() => setSubTab('deposits')}
+              onClick={() => selectSubTab('deposits')}
               className={`relative flex h-[48px] cursor-pointer items-center justify-center text-[15px] font-bold transition-colors whitespace-nowrap ${
                 subTab === 'deposits'
                   ? 'text-[#15945b]'

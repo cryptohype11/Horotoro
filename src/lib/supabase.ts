@@ -195,6 +195,8 @@ export async function fetchUserAccountFromSupabase(
 ): Promise<UserAccount | null> {
   if (!supabase) return null;
 
+  const cleanInvite = normalizeInviteCodeInput(fallbackMeta?.inviteCode ?? '');
+
   const { data, error } = await supabase
     .from('profiles')
     .select('id, username, email, withdrawal_password, referral_code, referred_by, is_admin, created_at')
@@ -209,7 +211,6 @@ export async function fetchUserAccountFromSupabase(
         .update({ referral_code: resolvedReferralCode, updated_at: new Date().toISOString() })
         .eq('id', data.id);
     }
-    const cleanInvite = normalizeInviteCodeInput(fallbackMeta?.inviteCode ?? '');
     if (!data.referred_by && cleanInvite) {
       await supabase.rpc('apply_referral_on_signup', {
         p_invite_code: cleanInvite,
@@ -227,40 +228,82 @@ export async function fetchUserAccountFromSupabase(
     };
   }
 
+  const { data: syncData, error: syncError } = await supabase.rpc('sync_my_profile', {
+    p_username: fallbackMeta?.username || null,
+    p_email: fallbackMeta?.email || null,
+    p_withdrawal_password: fallbackMeta?.withdrawalPassword || null,
+    p_invite_code: cleanInvite || null,
+  });
+
+  if (!syncError && syncData && typeof syncData === 'object') {
+    const res = syncData as {
+      ok?: boolean;
+      profile?: {
+        id: string;
+        username: string;
+        email: string;
+        withdrawalPassword: string;
+        referralCode: string;
+        isAdmin?: boolean;
+        createdAt: string;
+      };
+    };
+    if (res.ok && res.profile) {
+      return {
+        id: res.profile.id,
+        username: res.profile.username,
+        email: res.profile.email,
+        password: '',
+        withdrawalPassword: res.profile.withdrawalPassword,
+        referralCode: res.profile.referralCode || deriveReferralCode(res.profile.id),
+        isAdmin: Boolean(res.profile.isAdmin),
+        createdAt: res.profile.createdAt,
+      };
+    }
+  }
+
   if (fallbackMeta?.email) {
     const derivedReferral = deriveReferralCode(userId);
-    const derivedAccount: UserAccount = {
-      id: userId,
-      username: fallbackMeta.username || fallbackMeta.email.split('@')[0],
-      email: fallbackMeta.email,
-      password: '',
-      withdrawalPassword: fallbackMeta.withdrawalPassword || '',
-      referralCode: derivedReferral,
-      isAdmin: false,
-      createdAt: fallbackMeta.createdAt || new Date().toISOString(),
-    };
+    const derivedUsername = fallbackMeta.username || fallbackMeta.email.split('@')[0];
+    const derivedWp = fallbackMeta.withdrawalPassword || '';
 
-    if (derivedAccount.withdrawalPassword && /^\d{6}$/.test(derivedAccount.withdrawalPassword)) {
-      await supabase.from('profiles').upsert(
+    if (derivedWp && /^\d{6}$/.test(derivedWp)) {
+      const { error: upsertErr } = await supabase.from('profiles').upsert(
         {
           id: userId,
-          username: derivedAccount.username,
-          email: derivedAccount.email,
-          withdrawal_password: derivedAccount.withdrawalPassword,
+          username: derivedUsername,
+          email: fallbackMeta.email,
+          withdrawal_password: derivedWp,
           referral_code: derivedReferral,
         },
         { onConflict: 'id', ignoreDuplicates: true }
       );
 
-      const cleanInvite = normalizeInviteCodeInput(fallbackMeta.inviteCode ?? '');
-      if (cleanInvite) {
+      if (!upsertErr && cleanInvite) {
         await supabase.rpc('apply_referral_on_signup', {
           p_invite_code: cleanInvite,
         });
       }
-    }
 
-    return derivedAccount;
+      const { data: rechecked } = await supabase
+        .from('profiles')
+        .select('id, username, email, withdrawal_password, referral_code, is_admin, created_at')
+        .eq('id', userId)
+        .maybeSingle();
+
+      if (rechecked) {
+        return {
+          id: rechecked.id,
+          username: rechecked.username,
+          email: rechecked.email,
+          password: '',
+          withdrawalPassword: rechecked.withdrawal_password,
+          referralCode: rechecked.referral_code || derivedReferral,
+          isAdmin: Boolean(rechecked.is_admin),
+          createdAt: rechecked.created_at,
+        };
+      }
+    }
   }
 
   return null;
@@ -353,6 +396,80 @@ export async function signUpWithSupabase(params: {
   }
 
   const generatedReferral = deriveReferralCode(user.id);
+
+  // Use security-definer sync_my_profile first (avoids RLS races and links referral atomically)
+  const { data: syncData, error: syncError } = await supabase.rpc('sync_my_profile', {
+    p_username: trimmedUsername,
+    p_email: trimmedEmail,
+    p_withdrawal_password: params.withdrawalPassword,
+    p_invite_code: trimmedInvite || null,
+  });
+
+  if (!syncError && syncData && typeof syncData === 'object') {
+    const res = syncData as {
+      ok?: boolean;
+      field?: 'username' | 'email' | 'general';
+      error?: string;
+      profile?: {
+        id: string;
+        username: string;
+        email: string;
+        withdrawalPassword: string;
+        referralCode: string;
+        isAdmin?: boolean;
+        createdAt: string;
+      };
+    };
+
+    if (res.ok && res.profile) {
+      return {
+        account: {
+          id: res.profile.id,
+          username: res.profile.username,
+          email: res.profile.email,
+          password: '',
+          withdrawalPassword: res.profile.withdrawalPassword,
+          referralCode: res.profile.referralCode || generatedReferral,
+          isAdmin: Boolean(res.profile.isAdmin),
+          createdAt: res.profile.createdAt,
+        },
+      };
+    }
+
+    await supabase.auth.signOut().catch(() => {});
+    return {
+      errorField: res.field ?? 'general',
+      errorMessage: res.error || 'প্রোফাইল সংরক্ষণ করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।',
+    };
+  }
+
+  // Fallback path if sync_my_profile RPC is not yet deployed in Supabase
+  const { data: existingProfile } = await supabase
+    .from('profiles')
+    .select('id, username, email, withdrawal_password, referral_code, referred_by, is_admin, created_at')
+    .eq('id', user.id)
+    .maybeSingle();
+
+  if (existingProfile) {
+    if (!existingProfile.referred_by && trimmedInvite) {
+      await supabase.rpc('apply_referral_on_signup', {
+        p_invite_code: trimmedInvite,
+      });
+    }
+    return {
+      account: {
+        id: existingProfile.id,
+        username: existingProfile.username,
+        email: existingProfile.email,
+        password: '',
+        withdrawalPassword: existingProfile.withdrawal_password,
+        referralCode: existingProfile.referral_code || generatedReferral,
+        isAdmin: Boolean(existingProfile.is_admin),
+        createdAt: existingProfile.created_at,
+      },
+    };
+  }
+
   const { error: profileError } = await supabase.from('profiles').upsert(
     {
       id: user.id,
@@ -365,6 +482,7 @@ export async function signUpWithSupabase(params: {
   );
 
   if (profileError) {
+    await supabase.auth.signOut().catch(() => {});
     const errMsg = profileError.message.toLowerCase();
     if (errMsg.includes('email')) {
       return {
@@ -824,12 +942,18 @@ export async function saveBankCardToSupabase(
   userId: string,
   bankCard: RemoteProfileExtras['bankCard']
 ): Promise<boolean> {
-  if (!supabase) return false;
+  if (!supabase || !bankCard) return false;
   await ensureInitialExtrasInSupabase(userId);
+  const { data: userData } = await supabase.auth.getUser();
+  const registeredEmail = userData.user?.email?.trim() || bankCard.email;
+  const lockedCard = {
+    ...bankCard,
+    email: registeredEmail,
+  };
   const { error } = await supabase
     .from('user_extras')
     .update({
-      bank_card: bankCard,
+      bank_card: lockedCard,
       updated_at: new Date().toISOString(),
     })
     .eq('user_id', userId);

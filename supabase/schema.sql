@@ -40,6 +40,13 @@ begin
 exception when others then null;
 end $$;
 
+create index if not exists profiles_referred_by_idx
+  on public.profiles (referred_by)
+  where referred_by is not null;
+
+create index if not exists profiles_referral_code_upper_idx
+  on public.profiles (upper(trim(coalesce(referral_code, ''))));
+
 create or replace function public.enforce_unique_profile_identity()
 returns trigger
 language plpgsql
@@ -219,6 +226,29 @@ create table if not exists public.reward_claims (
 create unique index if not exists reward_claims_active_uniq
   on public.reward_claims (user_id, vip_index, claim_kind)
   where status <> 'rejected';
+
+create index if not exists deposit_requests_user_status_idx
+  on public.deposit_requests (user_id, status);
+
+create index if not exists deposit_requests_pending_created_idx
+  on public.deposit_requests (status, created_at desc);
+
+do $$
+begin
+  create unique index if not exists deposit_requests_active_trx_uniq
+    on public.deposit_requests (upper(trim(trx_id)))
+    where status <> 'rejected';
+exception when others then null;
+end $$;
+
+create index if not exists withdrawal_requests_user_created_idx
+  on public.withdrawal_requests (user_id, created_at desc);
+
+create index if not exists withdrawal_requests_audit_created_idx
+  on public.withdrawal_requests (audit_status, created_at desc);
+
+create index if not exists reward_claims_status_created_idx
+  on public.reward_claims (status, created_at desc);
 
 -- Remove old demo/seeded balances and fake CHAYAN KHAN / welcome records from existing accounts
 update public.user_portfolios
@@ -465,9 +495,23 @@ begin
     select 1
     from public.profiles p
     where upper(trim(coalesce(p.referral_code, ''))) = v_code
-       or public._derive_eg_code(p.id::text) = v_code
+  ) then
+    return true;
+  end if;
+
+  if exists (
+    select 1
+    from public.profiles p
+    where lower(trim(p.username)) = lower(v_code)
+  ) then
+    return true;
+  end if;
+
+  if exists (
+    select 1
+    from public.profiles p
+    where public._derive_eg_code(p.id::text) = v_code
        or ('EG' || upper(substring(md5(p.id::text) from 1 for 6))) = v_code
-       or lower(trim(coalesce(p.username, ''))) = lower(v_code)
   ) then
     return true;
   end if;
@@ -475,9 +519,9 @@ begin
   return exists (
     select 1
     from auth.users u
-    where public._derive_eg_code(u.id::text) = v_code
+    where lower(trim(coalesce(u.raw_user_meta_data->>'username', ''))) = lower(v_code)
+       or public._derive_eg_code(u.id::text) = v_code
        or ('EG' || upper(substring(md5(u.id::text) from 1 for 6))) = v_code
-       or lower(trim(coalesce(u.raw_user_meta_data->>'username', ''))) = lower(v_code)
   );
 end;
 $$;
@@ -506,14 +550,31 @@ begin
 
   select id into v_referrer
   from public.profiles p
+  where upper(trim(coalesce(p.referral_code, ''))) = v_code
+    and (p_exclude_user_id is null or p.id <> p_exclude_user_id)
+  limit 1;
+
+  if v_referrer is not null then
+    return v_referrer;
+  end if;
+
+  select id into v_referrer
+  from public.profiles p
+  where lower(trim(p.username)) = lower(v_code)
+    and (p_exclude_user_id is null or p.id <> p_exclude_user_id)
+  limit 1;
+
+  if v_referrer is not null then
+    return v_referrer;
+  end if;
+
+  select id into v_referrer
+  from public.profiles p
   where (p_exclude_user_id is null or p.id <> p_exclude_user_id)
     and (
-      upper(trim(coalesce(p.referral_code, ''))) = v_code
-      or public._derive_eg_code(p.id::text) = v_code
+      public._derive_eg_code(p.id::text) = v_code
       or ('EG' || upper(substring(md5(p.id::text) from 1 for 6))) = v_code
-      or lower(trim(coalesce(p.username, ''))) = lower(v_code)
     )
-  order by (upper(trim(coalesce(p.referral_code, ''))) = v_code) desc
   limit 1;
 
   if v_referrer is not null then
@@ -525,9 +586,9 @@ begin
   from auth.users u
   where (p_exclude_user_id is null or u.id <> p_exclude_user_id)
     and (
-      public._derive_eg_code(u.id::text) = v_code
+      lower(trim(coalesce(u.raw_user_meta_data->>'username', ''))) = lower(v_code)
+      or public._derive_eg_code(u.id::text) = v_code
       or ('EG' || upper(substring(md5(u.id::text) from 1 for 6))) = v_code
-      or lower(trim(coalesce(u.raw_user_meta_data->>'username', ''))) = lower(v_code)
     )
   limit 1;
 
@@ -588,6 +649,131 @@ end;
 $$;
 
 grant execute on function public.apply_referral_on_signup(text) to authenticated;
+
+create or replace function public.sync_my_profile(
+  p_username text default null,
+  p_email text default null,
+  p_withdrawal_password text default null,
+  p_invite_code text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_auth record;
+  v_username text;
+  v_email text;
+  v_wp text;
+  v_invite text;
+  v_referrer uuid;
+  v_prof public.profiles;
+begin
+  if v_uid is null then
+    return jsonb_build_object('ok', false, 'field', 'general', 'error', 'অনুগ্রহ করে পুনরায় লগইন করুন।');
+  end if;
+
+  select id, email, raw_user_meta_data
+  into v_auth
+  from auth.users
+  where id = v_uid;
+
+  v_username := trim(coalesce(
+    nullif(trim(coalesce(p_username, '')), ''),
+    v_auth.raw_user_meta_data->>'username',
+    split_part(coalesce(p_email, v_auth.email, ''), '@', 1)
+  ));
+  v_email := lower(trim(coalesce(nullif(trim(coalesce(p_email, '')), ''), v_auth.email, '')));
+  v_wp := trim(coalesce(
+    nullif(trim(coalesce(p_withdrawal_password, '')), ''),
+    v_auth.raw_user_meta_data->>'withdrawal_password',
+    ''
+  ));
+  v_invite := trim(coalesce(
+    nullif(trim(coalesce(p_invite_code, '')), ''),
+    v_auth.raw_user_meta_data->>'invite_code',
+    ''
+  ));
+
+  select * into v_prof from public.profiles where id = v_uid;
+  if found then
+    if v_prof.referral_code is null or trim(v_prof.referral_code) = '' then
+      update public.profiles
+      set referral_code = public._derive_eg_code(v_uid::text),
+          updated_at = now()
+      where id = v_uid
+      returning * into v_prof;
+    end if;
+
+    if v_prof.referred_by is null and v_invite <> '' then
+      v_referrer := public._resolve_referrer_id(v_invite, v_uid);
+      if v_referrer is not null then
+        update public.profiles
+        set referred_by = v_referrer,
+            updated_at = now()
+        where id = v_uid
+          and referred_by is null
+        returning * into v_prof;
+      end if;
+    end if;
+  else
+    if v_username = '' or v_email = '' or v_wp !~ '^[0-9]{6}$' then
+      return jsonb_build_object('ok', false, 'field', 'general', 'error', 'প্রোফাইল তথ্য অসম্পূর্ণ।');
+    end if;
+
+    if exists (
+      select 1 from public.profiles p
+      where p.id <> v_uid and lower(trim(p.username)) = lower(v_username)
+    ) then
+      return jsonb_build_object('ok', false, 'field', 'username', 'error', 'এই ইউজার নামটি ইতিমধ্যে ব্যবহৃত হয়েছে।');
+    end if;
+
+    if exists (
+      select 1 from public.profiles p
+      where p.id <> v_uid and lower(trim(p.email)) = v_email
+    ) then
+      return jsonb_build_object('ok', false, 'field', 'email', 'error', 'এই ইমেইল ঠিকানাটি ইতিমধ্যে নিবন্ধিত রয়েছে।');
+    end if;
+
+    v_referrer := public._resolve_referrer_id(v_invite, v_uid);
+
+    insert into public.profiles (id, username, email, withdrawal_password, referral_code, referred_by)
+    values (
+      v_uid,
+      v_username,
+      v_email,
+      v_wp,
+      public._derive_eg_code(v_uid::text),
+      v_referrer
+    )
+    on conflict (id) do update
+      set referred_by = coalesce(public.profiles.referred_by, excluded.referred_by),
+          referral_code = coalesce(nullif(trim(public.profiles.referral_code), ''), excluded.referral_code),
+          updated_at = now()
+    returning * into v_prof;
+  end if;
+
+  insert into public.user_portfolios (user_id) values (v_uid) on conflict (user_id) do nothing;
+  insert into public.user_extras (user_id) values (v_uid) on conflict (user_id) do nothing;
+
+  return jsonb_build_object(
+    'ok', true,
+    'profile', jsonb_build_object(
+      'id', v_prof.id,
+      'username', v_prof.username,
+      'email', v_prof.email,
+      'withdrawalPassword', v_prof.withdrawal_password,
+      'referralCode', coalesce(nullif(trim(v_prof.referral_code), ''), public._derive_eg_code(v_prof.id::text)),
+      'isAdmin', coalesce(v_prof.is_admin, false),
+      'createdAt', v_prof.created_at
+    )
+  );
+end;
+$$;
+
+grant execute on function public.sync_my_profile(text, text, text, text) to authenticated;
 
 create or replace function public.handle_auth_user_referral_sync()
 returns trigger
@@ -914,7 +1100,7 @@ begin
   end if;
 
   v_rental := jsonb_build_object(
-    'id', 'rent_' || floor(extract(epoch from v_now) * 1000)::bigint::text,
+    'id', 'rent_' || gen_random_uuid()::text,
     'planId', p_plan_id,
     'code', p_code,
     'image', p_image,
@@ -928,7 +1114,7 @@ begin
   );
 
   v_bill := jsonb_build_object(
-    'id', 'bill_inv_' || floor(extract(epoch from v_now) * 1000)::bigint::text,
+    'id', 'bill_inv_' || gen_random_uuid()::text,
     'type', 'invest',
     'title', p_code || ' × ' || p_units::text || ' ইউনিট বিনিয়োগ',
     'subtitle', 'দৈনিক লভ্যাংশ ৳ ' || round(p_daily_dividend * p_units, 2)::text,
@@ -1242,6 +1428,7 @@ begin
     from public.profiles c
     join tree t on c.referred_by = t.id
     where t.lv < 3
+      and c.id <> v_uid
   ),
   member_spend as (
     select
@@ -1390,68 +1577,113 @@ begin
   select coalesce(
     jsonb_agg(
       jsonb_build_object(
-        'id', d.id,
-        'orderNumber', d.order_number,
-        'username', coalesce(p.username, 'User'),
-        'email', coalesce(p.email, ''),
-        'amount', d.amount,
-        'method', d.method,
-        'senderNumber', d.sender_number,
-        'trxId', d.trx_id,
-        'status', d.status,
-        'createdAt', d.created_at
+        'id', sub.id,
+        'orderNumber', sub.order_number,
+        'username', sub.username,
+        'email', sub.email,
+        'amount', sub.amount,
+        'method', sub.method,
+        'senderNumber', sub.sender_number,
+        'trxId', sub.trx_id,
+        'status', sub.status,
+        'createdAt', sub.created_at
       )
-      order by (d.status = 'pending') desc, d.created_at desc
+      order by (sub.status = 'pending') desc, sub.created_at desc
     ),
     '[]'::jsonb
   )
   into v_deposits
-  from public.deposit_requests d
-  left join public.profiles p on p.id = d.user_id;
+  from (
+    select
+      d.id,
+      d.order_number,
+      coalesce(p.username, 'User') as username,
+      coalesce(p.email, '') as email,
+      d.amount,
+      d.method,
+      d.sender_number,
+      d.trx_id,
+      d.status,
+      d.created_at
+    from public.deposit_requests d
+    left join public.profiles p on p.id = d.user_id
+    order by (d.status = 'pending') desc, d.created_at desc
+    limit 300
+  ) sub;
 
   select coalesce(
     jsonb_agg(
       jsonb_build_object(
-        'id', w.id,
-        'orderNumber', w.order_number,
-        'username', coalesce(p.username, 'User'),
-        'email', coalesce(p.email, ''),
-        'amount', w.amount,
-        'method', w.method,
-        'accountNumber', w.account_number,
-        'accountHolder', w.account_holder,
-        'auditStatus', w.audit_status,
-        'accountStatus', w.account_status,
-        'createdAt', w.created_at
+        'id', sub.id,
+        'orderNumber', sub.order_number,
+        'username', sub.username,
+        'email', sub.email,
+        'amount', sub.amount,
+        'method', sub.method,
+        'accountNumber', sub.account_number,
+        'accountHolder', sub.account_holder,
+        'auditStatus', sub.audit_status,
+        'accountStatus', sub.account_status,
+        'createdAt', sub.created_at
       )
-      order by (w.audit_status = 'pending') desc, w.created_at desc
+      order by (sub.audit_status = 'pending') desc, sub.created_at desc
     ),
     '[]'::jsonb
   )
   into v_withdrawals
-  from public.withdrawal_requests w
-  left join public.profiles p on p.id = w.user_id;
+  from (
+    select
+      w.id,
+      w.order_number,
+      coalesce(p.username, 'User') as username,
+      coalesce(p.email, '') as email,
+      w.amount,
+      w.method,
+      w.account_number,
+      w.account_holder,
+      w.audit_status,
+      w.account_status,
+      w.created_at
+    from public.withdrawal_requests w
+    left join public.profiles p on p.id = w.user_id
+    order by (w.audit_status = 'pending') desc, w.created_at desc
+    limit 300
+  ) sub;
 
   select coalesce(
     jsonb_agg(
       jsonb_build_object(
-        'id', r.id,
-        'username', coalesce(p.username, 'User'),
-        'email', coalesce(p.email, ''),
-        'vipName', r.vip_name,
-        'claimKind', r.claim_kind,
-        'amount', r.amount,
-        'tier1ActiveCount', r.tier1_active_count,
-        'status', r.status,
-        'createdAt', r.created_at
+        'id', sub.id,
+        'username', sub.username,
+        'email', sub.email,
+        'vipName', sub.vip_name,
+        'claimKind', sub.claim_kind,
+        'amount', sub.amount,
+        'tier1ActiveCount', sub.tier1_active_count,
+        'status', sub.status,
+        'createdAt', sub.created_at
       )
-      order by (r.status = 'pending') desc, r.created_at desc
+      order by (sub.status = 'pending') desc, sub.created_at desc
     ),
     '[]'::jsonb
   )
   into v_rewards
-  from public.reward_claims r
-  left join public.profiles p on p.id = r.user_id;
+  from (
+    select
+      r.id,
+      coalesce(p.username, 'User') as username,
+      coalesce(p.email, '') as email,
+      r.vip_name,
+      r.claim_kind,
+      r.amount,
+      r.tier1_active_count,
+      r.status,
+      r.created_at
+    from public.reward_claims r
+    left join public.profiles p on p.id = r.user_id
+    order by (r.status = 'pending') desc, r.created_at desc
+    limit 300
+  ) sub;
 
   return jsonb_build_object(
     'ok', true,

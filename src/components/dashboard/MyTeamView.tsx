@@ -33,7 +33,21 @@ function getClaimStorageKey(userId: string): string {
 
 export function MyTeamView({ account, onClose }: MyTeamViewProps) {
   const [selectedVipIndex, setSelectedVipIndex] = useState<number | null>(null);
-  const [filterTier, setFilterTier] = useState<1 | 2 | 3>(1);
+  const [filterTier, setFilterTier] = useState<1 | 2 | 3>(() => {
+    try {
+      const saved = Number(sessionStorage.getItem(`equinix_team_tier_v1_${account.id}`));
+      return saved === 2 || saved === 3 ? saved : 1;
+    } catch {
+      return 1;
+    }
+  });
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(`equinix_team_tier_v1_${account.id}`, String(filterTier));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [account.id, filterTier]);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeSlide, setActiveSlide] = useState(0);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');

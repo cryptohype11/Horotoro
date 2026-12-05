@@ -67,8 +67,10 @@ interface UserProfileViewProps {
   account: UserAccount;
   portfolio: UserPortfolio;
   paymentSettings?: PaymentSettings;
+  initialSheet?: ProfileSheet;
   requestedSheet?: ProfileSheet;
   onClearRequestedSheet?: () => void;
+  onSheetChange?: (sheet: ProfileSheet) => void;
   onOpenRecharge: () => void;
   onOpenWithdraw: () => void;
   onOpenBills: () => void;
@@ -232,8 +234,10 @@ export function UserProfileView({
   account,
   portfolio,
   paymentSettings = DEFAULT_PAYMENT_SETTINGS,
+  initialSheet = null,
   requestedSheet = null,
   onClearRequestedSheet,
+  onSheetChange,
   onOpenRecharge,
   onOpenWithdraw,
   onOpenBills,
@@ -248,7 +252,9 @@ export function UserProfileView({
   onLogout,
 }: UserProfileViewProps) {
   const [extras, setExtras] = useState<ProfileExtras>(() => loadProfileExtras(account.id));
-  const [activeSheet, setActiveSheet] = useState<ProfileSheet>(requestedSheet);
+  const [activeSheet, setActiveSheet] = useState<ProfileSheet>(
+    () => requestedSheet ?? initialSheet ?? null
+  );
   const [teamMembers, setTeamMembers] = useState<RealTeamMember[]>([]);
 
   useEffect(() => {
@@ -259,7 +265,8 @@ export function UserProfileView({
 
   useEffect(() => {
     onSubPageChange?.(activeSheet !== null);
-  }, [activeSheet, onSubPageChange]);
+    onSheetChange?.(activeSheet);
+  }, [activeSheet, onSubPageChange, onSheetChange]);
 
   useEffect(() => {
     if (activeSheet !== 'points') return;
@@ -304,7 +311,7 @@ export function UserProfileView({
   const [walletMenuOpen, setWalletMenuOpen] = useState(false);
   const [bankHolder, setBankHolder] = useState(extras.bankCard?.accountName ?? '');
   const [bankNumber, setBankNumber] = useState(extras.bankCard?.accountNumber ?? '');
-  const [bankEmail, setBankEmail] = useState(account.email);
+  const registeredBankEmail = account.email.trim();
   const [otpSent, setOtpSent] = useState(false);
   const [otpInput, setOtpInput] = useState('');
   const [otpCooldown, setOtpCooldown] = useState(0);
@@ -334,8 +341,30 @@ export function UserProfileView({
     null
   );
   const [adminTab, setAdminTab] = useState<'deposits' | 'withdrawals' | 'rewards' | 'settings'>(
-    'deposits'
+    () => {
+      try {
+        const saved = sessionStorage.getItem(`equinix_admin_tab_v1_${account.id}`);
+        if (
+          saved === 'deposits' ||
+          saved === 'withdrawals' ||
+          saved === 'rewards' ||
+          saved === 'settings'
+        ) {
+          return saved;
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      return 'deposits';
+    }
   );
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(`equinix_admin_tab_v1_${account.id}`, adminTab);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [account.id, adminTab]);
   const [settingsForm, setSettingsForm] = useState<PaymentSettings>(paymentSettings);
   const [isSavingAdminSettings, setIsSavingAdminSettings] = useState(false);
   const [commissionQrUrl, setCommissionQrUrl] = useState('');
@@ -414,7 +443,6 @@ export function UserProfileView({
       setBankHolder('');
       setBankNumber('');
     }
-    setBankEmail(account.email);
     setOtpSent(false);
     setOtpInput('');
     setOtpCooldown(0);
@@ -591,13 +619,9 @@ export function UserProfileView({
 
   const handleSendEmailOtp = async () => {
     if (extras.bankCard || otpCooldown > 0 || isSendingOtp) return;
-    const trimmedEmail = bankEmail.trim();
+    const trimmedEmail = registeredBankEmail;
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      setBankError('সঠিক ইমেইল ঠিকানা লিখুন।');
-      return;
-    }
-    if (trimmedEmail.toLowerCase() !== account.email.trim().toLowerCase()) {
-      setBankError('অ্যাকাউন্টের নিবন্ধিত ইমেইল ঠিকানা ব্যবহার করুন।');
+      setBankError('অ্যাকাউন্টের নিবন্ধিত ইমেইল ঠিকানা পাওয়া যায়নি।');
       return;
     }
     if (!isSupabaseConfigured) {
@@ -639,13 +663,9 @@ export function UserProfileView({
       );
       return;
     }
-    const trimmedEmail = bankEmail.trim();
+    const trimmedEmail = registeredBankEmail;
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      setBankError('সঠিক ইমেইল ঠিকানা লিখুন।');
-      return;
-    }
-    if (trimmedEmail.toLowerCase() !== account.email.trim().toLowerCase()) {
-      setBankError('অ্যাকাউন্টের নিবন্ধিত ইমেইল ঠিকানা ব্যবহার করুন।');
+      setBankError('অ্যাকাউন্টের নিবন্ধিত ইমেইল ঠিকানা পাওয়া যায়নি।');
       return;
     }
     if (!otpSent) {
@@ -1492,7 +1512,7 @@ export function UserProfileView({
               <div className="flex items-center justify-between gap-4 py-3.5 text-[14.5px]">
                 <dt className="text-[#5a7364]">ইমেইল</dt>
                 <dd className="truncate font-medium text-[#2c4636]">
-                  {extras.bankCard.email ?? account.email}
+                  {registeredBankEmail || extras.bankCard.email}
                 </dd>
               </div>
             </dl>
@@ -1596,19 +1616,22 @@ export function UserProfileView({
               </div>
 
               <div className="py-3">
-                <label className="block text-[12.5px] font-medium text-[#5c7566]">ইমেইল</label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-[12.5px] font-medium text-[#5c7566]">
+                    নিবন্ধিত ইমেইল (স্থায়ী)
+                  </label>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5c7566]">
+                    <Lock className="h-3 w-3" />
+                    পরিবর্তনযোগ্য নয়
+                  </span>
+                </div>
                 <div className="mt-1 flex items-center justify-between gap-3">
                   <input
                     type="email"
-                    value={bankEmail}
-                    onChange={(e) => {
-                      setBankEmail(e.target.value);
-                      setOtpSent(false);
-                      setOtpInput('');
-                      if (bankError) setBankError('');
-                    }}
-                    placeholder="আপনার ইমেইল লিখুন"
-                    className="min-w-0 flex-1 bg-transparent py-1 text-[15px] text-[#10291a] placeholder:text-[#9cb0a3] focus:outline-none"
+                    value={registeredBankEmail}
+                    readOnly
+                    aria-readonly="true"
+                    className="min-w-0 flex-1 cursor-not-allowed select-none bg-transparent py-1 text-[15px] font-medium text-[#4a6354] focus:outline-none"
                   />
                   <button
                     type="button"

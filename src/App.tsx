@@ -1,4 +1,4 @@
-import { FormEvent, Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { FormEvent, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AuthFormErrors, AuthMode, UserAccount } from './types/auth';
@@ -27,6 +27,9 @@ import {
   supabase,
   verifyAndUpdateLoginPasswordInSupabase,
 } from './lib/supabase';
+import { clearPersistedDashboardNav } from './lib/navPersistence';
+
+const AUTH_MODE_SESSION_KEY = 'equinix_auth_mode_v1';
 
 const STORAGE_ACCOUNTS_KEY = 'sobuj_prantor_accounts_v1';
 const STORAGE_REMEMBER_KEY = 'sobuj_prantor_remembered_user_v1';
@@ -52,7 +55,15 @@ export default function App() {
       return '';
     }
   });
-  const [mode, setMode] = useState<AuthMode>(() => (initialInviteCode ? 'register' : 'login'));
+  const [mode, setMode] = useState<AuthMode>(() => {
+    if (initialInviteCode) return 'register';
+    try {
+      const saved = sessionStorage.getItem(AUTH_MODE_SESSION_KEY);
+      return saved === 'register' || saved === 'login' ? saved : 'login';
+    } catch {
+      return 'login';
+    }
+  });
   const [accounts, setAccounts] = useState<UserAccount[]>(() => loadStoredAccounts());
   const [activeUserId, setActiveUserId] = useState<string | null>(() => {
     if (isSupabaseConfigured) return null;
@@ -83,6 +94,7 @@ export default function App() {
   const [agreedTerms, setAgreedTerms] = useState(true);
   const [errors, setErrors] = useState<AuthFormErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isAuthSubmissionRef = useRef(false);
 
   // Modals
   const [termsOpen, setTermsOpen] = useState(false);
@@ -163,6 +175,9 @@ export default function App() {
         return;
       }
       if (session?.user) {
+        if (isAuthSubmissionRef.current) {
+          return;
+        }
         void hydrateSessionUser(session.user);
       }
     });
@@ -180,6 +195,11 @@ export default function App() {
 
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
+    try {
+      sessionStorage.setItem(AUTH_MODE_SESSION_KEY, nextMode);
+    } catch {
+      // Ignore storage errors
+    }
     setErrors({});
     setInfoNotice(null);
     setPassword('');
@@ -245,6 +265,7 @@ export default function App() {
     setInfoNotice(null);
 
     if (isSupabaseConfigured) {
+      isAuthSubmissionRef.current = true;
       try {
         if (mode === 'register') {
           const normalizedInvite = normalizeInviteCodeInput(inviteCode);
@@ -321,6 +342,8 @@ export default function App() {
         });
         setIsSubmitting(false);
         return;
+      } finally {
+        isAuthSubmissionRef.current = false;
       }
     }
 
@@ -449,6 +472,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    const logoutUserId = activeAccount?.id;
     if (isSupabaseConfigured && supabase) {
       try {
         await supabase.auth.signOut();
@@ -457,12 +481,14 @@ export default function App() {
       }
       setSupabaseAccount(null);
     }
+    clearPersistedDashboardNav(logoutUserId);
     setActiveUserId(null);
     setMode('login');
     setPassword('');
     setErrors({});
     setInfoNotice(null);
     try {
+      sessionStorage.removeItem(AUTH_MODE_SESSION_KEY);
       localStorage.removeItem(STORAGE_SESSION_KEY);
     } catch {
       // Ignore storage errors
