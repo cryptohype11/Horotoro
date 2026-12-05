@@ -138,7 +138,7 @@ export const translations: Record<Language, TranslationBundle> = {
       usernameMin: 'ইউজার নাম কমপক্ষে ৩ অক্ষরের হতে হবে।',
       usernameExists: 'এই ইউজার নামটি ইতিমধ্যে ব্যবহৃত হয়েছে।',
       emailRequired: 'অনুগ্রহ করে ইমেইল ঠিকানা লিখুন।',
-      emailInvalid: 'সঠিক ইমেইল ঠিকানা প্রদান করুন।',
+      emailInvalid: 'আপনার প্রদত্ত মেইল সঠিক নয়',
       emailExists: 'এই ইমেইল ঠিকানাটি ইতিমধ্যে নিবন্ধিত রয়েছে।',
       passwordRequired: 'অনুগ্রহ করে পাসওয়ার্ড লিখুন।',
       passwordMin: 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।',

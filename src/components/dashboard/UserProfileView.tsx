@@ -36,6 +36,7 @@ import {
   ensureInitialExtrasInSupabase,
   fetchMyTeamFromSupabase,
   isSupabaseConfigured,
+  isValidStrictComEmail,
   loadExtrasFromSupabase,
   saveBankCardToSupabase,
   sendBankEmailOtpInSupabase,
@@ -618,8 +619,8 @@ export function UserProfileView({
   const handleSendEmailOtp = async () => {
     if (extras.bankCard || otpCooldown > 0 || isSendingOtp) return;
     const trimmedEmail = registeredBankEmail;
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      setBankError('অ্যাকাউন্টের নিবন্ধিত ইমেইল ঠিকানা পাওয়া যায়নি।');
+    if (!isValidStrictComEmail(trimmedEmail)) {
+      setBankError('আপনার প্রদত্ত মেইল সঠিক নয়');
       return;
     }
     if (!isSupabaseConfigured) {
@@ -662,8 +663,8 @@ export function UserProfileView({
       return;
     }
     const trimmedEmail = registeredBankEmail;
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      setBankError('অ্যাকাউন্টের নিবন্ধিত ইমেইল ঠিকানা পাওয়া যায়নি।');
+    if (!isValidStrictComEmail(trimmedEmail)) {
+      setBankError('আপনার প্রদত্ত মেইল সঠিক নয়');
       return;
     }
     if (!otpSent) {

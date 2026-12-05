@@ -61,6 +61,10 @@ begin
     raise exception 'username_or_email_required';
   end if;
 
+  if new.email !~* '^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.com$' then
+    raise exception 'invalid_email_format';
+  end if;
+
   if exists (
     select 1 from public.profiles p
     where p.id <> new.id
@@ -721,6 +725,10 @@ begin
   else
     if v_username = '' or v_email = '' or v_wp !~ '^[0-9]{6}$' then
       return jsonb_build_object('ok', false, 'field', 'general', 'error', 'প্রোফাইল তথ্য অসম্পূর্ণ।');
+    end if;
+
+    if v_email !~* '^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.com$' then
+      return jsonb_build_object('ok', false, 'field', 'email', 'error', 'আপনার প্রদত্ত মেইল সঠিক নয়');
     end if;
 
     if exists (
@@ -1401,6 +1409,23 @@ $$;
 
 grant execute on function public.spin_fortune_wheel() to authenticated;
 
+create or replace function public._derive_numeric_id(p_seed text)
+returns text
+language plpgsql
+immutable
+as $$
+declare
+  v_hash bigint := 24251026;
+  v_len integer := coalesce(length(p_seed), 0);
+  v_i integer;
+begin
+  for v_i in 1..v_len loop
+    v_hash := (v_hash * 31 + ascii(substring(p_seed from v_i for 1))::bigint) % 89999999;
+  end loop;
+  return (10000000 + abs(v_hash))::text;
+end;
+$$;
+
 -- Real Multi-tier Team Data (Level 1, 2, 3 referrals + real package spend)
 create or replace function public.get_my_team_data()
 returns jsonb
@@ -1420,11 +1445,11 @@ begin
   select referral_code into v_code from public.profiles where id = v_uid;
 
   with recursive tree as (
-    select p.id, p.created_at, 1 as lv
+    select p.id, p.username, p.created_at, 1 as lv
     from public.profiles p
     where p.referred_by = v_uid
     union all
-    select c.id, c.created_at, t.lv + 1 as lv
+    select c.id, c.username, c.created_at, t.lv + 1 as lv
     from public.profiles c
     join tree t on c.referred_by = t.id
     where t.lv < 3
@@ -1433,6 +1458,7 @@ begin
   member_spend as (
     select
       t.id,
+      t.username,
       t.created_at,
       t.lv,
       coalesce((
@@ -1461,7 +1487,7 @@ begin
   select coalesce(
     jsonb_agg(
       jsonb_build_object(
-        'id', lpad(((abs(hashtext(ms.id::text)::bigint) % 89999999) + 10000000)::text, 8, '0'),
+        'id', public._derive_numeric_id(ms.id::text || coalesce(ms.username, '')),
         'date', to_char(ms.created_at at time zone 'Asia/Dhaka', 'YYYY-MM-DD'),
         'lv', ms.lv,
         'active', ms.spend > 0,

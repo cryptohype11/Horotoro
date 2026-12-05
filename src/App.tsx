@@ -17,6 +17,7 @@ import {
   deriveReferralCode,
   fetchUserAccountFromSupabase,
   isSupabaseConfigured,
+  isValidStrictComEmail,
   normalizeInviteCodeInput,
   signInWithSupabase,
   signUpWithSupabase,
@@ -307,7 +308,7 @@ export default function App() {
     if (mode === 'register') {
       if (!trimmedEmail) {
         nextErrors.email = t.errors.emailRequired;
-      } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      } else if (!isValidStrictComEmail(trimmedEmail)) {
         nextErrors.email = t.errors.emailInvalid;
       }
     }

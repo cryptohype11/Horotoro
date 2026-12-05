@@ -112,6 +112,41 @@ export function normalizeInviteCodeInput(raw: string): string {
   return trimmed.toUpperCase();
 }
 
+const COMMON_TYPO_DOMAINS = new Set([
+  'gamil.com',
+  'gmial.com',
+  'gnail.com',
+  'gmai.com',
+  'gmail.co',
+  'gmail.con',
+  'yaho.com',
+  'yahooo.com',
+  'outlok.com',
+  'hotmal.com',
+]);
+
+export function isValidStrictComEmail(email: string): boolean {
+  const trimmed = email.trim().toLowerCase();
+  if (!/^[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.com$/i.test(trimmed)) {
+    return false;
+  }
+  const atIdx = trimmed.indexOf('@');
+  if (atIdx <= 0) return false;
+  const local = trimmed.slice(0, atIdx);
+  const domain = trimmed.slice(atIdx + 1);
+  if (local.startsWith('.') || local.endsWith('.') || local.includes('..')) {
+    return false;
+  }
+  if (COMMON_TYPO_DOMAINS.has(domain)) {
+    return false;
+  }
+  const hostPart = domain.slice(0, -4);
+  if (!hostPart || hostPart.length < 2) {
+    return false;
+  }
+  return true;
+}
+
 function mapSupabaseAuthError(message: string): string {
   const lower = message.toLowerCase();
   if (lower.includes('invalid login credentials')) {
@@ -130,7 +165,7 @@ function mapSupabaseAuthError(message: string): string {
     return 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।';
   }
   if (lower.includes('invalid email')) {
-    return 'সঠিক ইমেইল ঠিকানা প্রদান করুন।';
+    return 'আপনার প্রদত্ত মেইল সঠিক নয়';
   }
   return 'সার্ভারের সাথে সংযোগ করতে সমস্যা হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।';
 }
@@ -328,6 +363,13 @@ export async function signUpWithSupabase(params: {
   const trimmedUsername = params.username.trim();
   const trimmedEmail = params.email.trim().toLowerCase();
   const trimmedInvite = normalizeInviteCodeInput(params.inviteCode ?? '');
+
+  if (!isValidStrictComEmail(trimmedEmail)) {
+    return {
+      errorField: 'email',
+      errorMessage: 'আপনার প্রদত্ত মেইল সঠিক নয়',
+    };
+  }
 
   const [usernameAvailable, emailAvailable, validInvite] = await Promise.all([
     checkUsernameAvailable(trimmedUsername),
@@ -632,6 +674,9 @@ export async function sendBankEmailOtpInSupabase(
 ): Promise<{ ok: boolean; error?: string }> {
   if (!supabase) return { ok: false, error: 'সার্ভার সংযোগ পাওয়া যায়নি।' };
   const cleaned = email.trim().toLowerCase();
+  if (!isValidStrictComEmail(cleaned)) {
+    return { ok: false, error: 'আপনার প্রদত্ত মেইল সঠিক নয়' };
+  }
   const { error } = await supabase.auth.signInWithOtp({
     email: cleaned,
     options: {
@@ -659,6 +704,9 @@ export async function verifyBankEmailOtpInSupabase(
 ): Promise<{ ok: boolean; error?: string }> {
   if (!supabase) return { ok: false, error: 'সার্ভার সংযোগ পাওয়া যায়নি।' };
   const cleaned = email.trim().toLowerCase();
+  if (!isValidStrictComEmail(cleaned)) {
+    return { ok: false, error: 'আপনার প্রদত্ত মেইল সঠিক নয়' };
+  }
   const cleanToken = token.trim();
 
   const { data, error } = await supabase.auth.verifyOtp({
