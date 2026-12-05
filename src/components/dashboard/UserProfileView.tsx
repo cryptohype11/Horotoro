@@ -112,6 +112,29 @@ function deriveNumericId(seed: string): string {
   return String(10000000 + Math.abs(hash));
 }
 
+const OTP_COOLDOWN_SECONDS = 600;
+
+function getBankOtpStorageKey(userId: string): string {
+  return `equinix_bank_otp_until_v1_${userId}`;
+}
+
+function readOtpCooldownRemaining(userId: string): number {
+  try {
+    const raw = sessionStorage.getItem(getBankOtpStorageKey(userId));
+    const until = Number(raw);
+    if (!Number.isFinite(until) || until <= Date.now()) return 0;
+    return Math.ceil((until - Date.now()) / 1000);
+  } catch {
+    return 0;
+  }
+}
+
+function formatOtpTimer(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 function maskEmailOrName(email: string): string {
   const [name, domain] = email.split('@');
   if (!name || !domain) return email;
@@ -311,9 +334,9 @@ export function UserProfileView({
   const [bankHolder, setBankHolder] = useState(extras.bankCard?.accountName ?? '');
   const [bankNumber, setBankNumber] = useState(extras.bankCard?.accountNumber ?? '');
   const registeredBankEmail = account.email.trim();
-  const [otpSent, setOtpSent] = useState(false);
+  const [otpSent, setOtpSent] = useState(() => readOtpCooldownRemaining(account.id) > 0);
   const [otpInput, setOtpInput] = useState('');
-  const [otpCooldown, setOtpCooldown] = useState(0);
+  const [otpCooldown, setOtpCooldown] = useState(() => readOtpCooldownRemaining(account.id));
   const [isSendingOtp, setIsSendingOtp] = useState(false);
   const [isSavingBank, setIsSavingBank] = useState(false);
   const [bankError, setBankError] = useState('');
@@ -425,10 +448,11 @@ export function UserProfileView({
   useEffect(() => {
     if (otpCooldown <= 0) return;
     const timer = window.setInterval(() => {
-      setOtpCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+      const remaining = readOtpCooldownRemaining(account.id);
+      setOtpCooldown((prev) => (remaining > 0 ? remaining : prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [otpCooldown]);
+  }, [otpCooldown, account.id]);
 
   useEffect(() => {
     const nextExtras = loadProfileExtras(account.id);
@@ -442,9 +466,10 @@ export function UserProfileView({
       setBankHolder('');
       setBankNumber('');
     }
-    setOtpSent(false);
+    const existingRemaining = readOtpCooldownRemaining(account.id);
+    setOtpSent(existingRemaining > 0);
     setOtpInput('');
-    setOtpCooldown(0);
+    setOtpCooldown(existingRemaining);
     setWalletMenuOpen(false);
     setBankError('');
 
@@ -637,9 +662,15 @@ export function UserProfileView({
       return;
     }
 
+    const until = Date.now() + OTP_COOLDOWN_SECONDS * 1000;
+    try {
+      sessionStorage.setItem(getBankOtpStorageKey(account.id), String(until));
+    } catch {
+      // Ignore storage errors
+    }
     setOtpSent(true);
     setOtpInput('');
-    setOtpCooldown(60);
+    setOtpCooldown(OTP_COOLDOWN_SECONDS);
   };
 
   const handleSaveBank = async (e: FormEvent) => {
@@ -703,6 +734,12 @@ export function UserProfileView({
     if (!saved) {
       setBankError('ব্যাংক কার্ড সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।');
       return;
+    }
+
+    try {
+      sessionStorage.removeItem(getBankOtpStorageKey(account.id));
+    } catch {
+      // Ignore storage errors
     }
 
     setExtras((prev) => {
@@ -1635,14 +1672,14 @@ export function UserProfileView({
                     {isSendingOtp
                       ? 'Sending...'
                       : otpCooldown > 0
-                        ? `${otpCooldown}s`
+                        ? formatOtpTimer(otpCooldown)
                         : 'Send OTP'}
                   </button>
                 </div>
 
                 {otpSent && (
                   <p className="mt-1.5 text-xs font-medium text-[#0d7a47]">
-                    আপনার ইমেইলে ভেরিফিকেশন কোড পাঠানো হয়েছে। ইনবক্স বা স্প্যাম ফোল্ডার চেক করুন।
+                    আপনার ইমেইলে ভেরিফিকেশন কোড পাঠানো হয়েছে (মেয়াদ ১০ মিনিট)। ইনবক্স বা স্প্যাম ফোল্ডার চেক করুন।
                   </p>
                 )}
               </div>
