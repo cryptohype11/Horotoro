@@ -1,4 +1,4 @@
-import { FormEvent, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   Award,
@@ -59,9 +59,7 @@ import {
 export type { BankCardInfo, ProfileSheet };
 export { loadProfileExtras };
 
-const MyTeamView = lazy(() =>
-  import('./MyTeamView').then((m) => ({ default: m.MyTeamView }))
-);
+import { MyTeamView } from './MyTeamView';
 
 interface UserProfileViewProps {
   account: UserAccount;
@@ -1165,17 +1163,7 @@ export function UserProfileView({
   }
 
   if (activeSheet === 'friends') {
-    return (
-      <Suspense
-        fallback={
-          <div className="flex min-h-screen w-full items-center justify-center bg-[#f5f6f8]">
-            <Loader2 className="h-6 w-6 animate-spin text-[#178a5a]" aria-hidden="true" />
-          </div>
-        }
-      >
-        <MyTeamView account={account} onClose={() => setActiveSheet(null)} />
-      </Suspense>
-    );
+    return <MyTeamView account={account} onClose={() => setActiveSheet(null)} />;
   }
 
   if (activeSheet === 'points') {

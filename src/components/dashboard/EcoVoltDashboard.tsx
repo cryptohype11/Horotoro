@@ -1,10 +1,9 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ChevronRight,
   Coins,
   FileText,
-  Loader2,
   MessageCircle,
   Package,
   PieChart,
@@ -57,32 +56,16 @@ import {
   loadPersistedDashboardNav,
   savePersistedDashboardNav,
 } from '../../lib/navPersistence';
-import type { BillSubTab } from './MyBillView';
-
-const AnnouncementModal = lazy(() =>
-  import('./EcoVoltModals').then((m) => ({ default: m.AnnouncementModal }))
-);
-const InvestModal = lazy(() =>
-  import('./EcoVoltModals').then((m) => ({ default: m.InvestModal }))
-);
-const RechargeModal = lazy(() =>
-  import('./EcoVoltModals').then((m) => ({ default: m.RechargeModal }))
-);
-const ShareModal = lazy(() =>
-  import('./EcoVoltModals').then((m) => ({ default: m.ShareModal }))
-);
-const SupportModal = lazy(() =>
-  import('./EcoVoltModals').then((m) => ({ default: m.SupportModal }))
-);
-const WithdrawModal = lazy(() =>
-  import('./EcoVoltModals').then((m) => ({ default: m.WithdrawModal }))
-);
-const UserProfileView = lazy(() =>
-  import('./UserProfileView').then((m) => ({ default: m.UserProfileView }))
-);
-const MyBillView = lazy(() =>
-  import('./MyBillView').then((m) => ({ default: m.MyBillView }))
-);
+import {
+  AnnouncementModal,
+  InvestModal,
+  RechargeModal,
+  ShareModal,
+  SupportModal,
+  WithdrawModal,
+} from './EcoVoltModals';
+import { UserProfileView } from './UserProfileView';
+import { MyBillView, type BillSubTab } from './MyBillView';
 
 interface EcoVoltDashboardProps {
   account: UserAccount;
@@ -900,128 +883,72 @@ export function EcoVoltDashboard({
       </AnimatePresence>
 
       {rechargeOpen ? (
-        <Suspense
-          fallback={
-            <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#f3f8f4]">
-              <Loader2 className="h-6 w-6 animate-spin text-[#0d7a47]" aria-hidden="true" />
-            </div>
-          }
-        >
-          <RechargeModal
-            open={rechargeOpen}
-            onClose={() => setRechargeOpen(false)}
-            balance={portfolio.balance}
-            paymentSettings={paymentSettings}
-            onConfirmRecharge={handleConfirmRecharge}
-          />
-        </Suspense>
+        <RechargeModal
+          open={rechargeOpen}
+          onClose={() => setRechargeOpen(false)}
+          balance={portfolio.balance}
+          paymentSettings={paymentSettings}
+          onConfirmRecharge={handleConfirmRecharge}
+        />
       ) : withdrawOpen ? (
-        <Suspense
-          fallback={
-            <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#f3f8f4]">
-              <Loader2 className="h-6 w-6 animate-spin text-[#0d7a47]" aria-hidden="true" />
-            </div>
-          }
-        >
-          <WithdrawModal
-            open={withdrawOpen}
-            onClose={() => setWithdrawOpen(false)}
-            balance={portfolio.balance}
-            boundBankCard={boundBankCard}
-            expectedWithdrawalPassword={account.withdrawalPassword}
-            onOpenBindBank={() => {
-              setWithdrawOpen(false);
-              setMyBillTab(null);
-              setSelectedPlan(null);
-              setActiveTab('user');
-              setRequestedProfileSheet('bank');
-            }}
-            onConfirmWithdraw={handleConfirmWithdraw}
-          />
-        </Suspense>
+        <WithdrawModal
+          open={withdrawOpen}
+          onClose={() => setWithdrawOpen(false)}
+          balance={portfolio.balance}
+          boundBankCard={boundBankCard}
+          expectedWithdrawalPassword={account.withdrawalPassword}
+          onOpenBindBank={() => {
+            setWithdrawOpen(false);
+            setMyBillTab(null);
+            setSelectedPlan(null);
+            setActiveTab('user');
+            setRequestedProfileSheet('bank');
+          }}
+          onConfirmWithdraw={handleConfirmWithdraw}
+        />
       ) : selectedPlan ? (
-        <Suspense
-          fallback={
-            <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#f3f8f4]">
-              <Loader2 className="h-6 w-6 animate-spin text-[#0d7a47]" aria-hidden="true" />
-            </div>
-          }
-        >
-          <InvestModal
-            plan={selectedPlan}
-            balance={portfolio.balance}
-            onClose={() => setSelectedPlan(null)}
-            onConfirmInvest={handleConfirmInvest}
-            onOpenRecharge={() => setRechargeOpen(true)}
-          />
-        </Suspense>
+        <InvestModal
+          plan={selectedPlan}
+          balance={portfolio.balance}
+          onClose={() => setSelectedPlan(null)}
+          onConfirmInvest={handleConfirmInvest}
+          onOpenRecharge={() => setRechargeOpen(true)}
+        />
       ) : shareOpen ? (
-        <Suspense
-          fallback={
-            <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#f3f8f4]">
-              <Loader2 className="h-6 w-6 animate-spin text-[#0d7a47]" aria-hidden="true" />
-            </div>
-          }
-        >
-          <ShareModal
-            open={shareOpen}
-            onClose={() => setShareOpen(false)}
-            referralCode={account.referralCode || deriveReferralCode(account.id)}
-          />
-        </Suspense>
+        <ShareModal
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          referralCode={account.referralCode || deriveReferralCode(account.id)}
+        />
       ) : announcementModalOpen ? (
-        <Suspense
-          fallback={
-            <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#f3f8f4]">
-              <Loader2 className="h-6 w-6 animate-spin text-[#0d7a47]" aria-hidden="true" />
-            </div>
-          }
-        >
-          <AnnouncementModal
-            open={announcementModalOpen}
-            onClose={() => setAnnouncementModalOpen(false)}
-            announcements={ANNOUNCEMENTS}
-            selectedId={selectedAnnouncementId}
-            onSelect={(id) => setSelectedAnnouncementId(id || null)}
-          />
-        </Suspense>
+        <AnnouncementModal
+          open={announcementModalOpen}
+          onClose={() => setAnnouncementModalOpen(false)}
+          announcements={ANNOUNCEMENTS}
+          selectedId={selectedAnnouncementId}
+          onSelect={(id) => setSelectedAnnouncementId(id || null)}
+        />
       ) : supportChannel ? (
-        <Suspense
-          fallback={
-            <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#f3f8f4]">
-              <Loader2 className="h-6 w-6 animate-spin text-[#0d7a47]" aria-hidden="true" />
-            </div>
-          }
-        >
-          <SupportModal
-            channel={supportChannel}
-            paymentSettings={paymentSettings}
-            onSendMessage={async (ch, msg) => {
-              const ok = await sendSupportMessageToSupabase(account.id, ch, msg);
-              if (!ok) showToast('বার্তা পাঠানো যায়নি। আবার চেষ্টা করুন।');
-              return ok;
-            }}
-            onClose={() => setSupportChannel(null)}
-          />
-        </Suspense>
+        <SupportModal
+          channel={supportChannel}
+          paymentSettings={paymentSettings}
+          onSendMessage={async (ch, msg) => {
+            const ok = await sendSupportMessageToSupabase(account.id, ch, msg);
+            if (!ok) showToast('বার্তা পাঠানো যায়নি। আবার চেষ্টা করুন।');
+            return ok;
+          }}
+          onClose={() => setSupportChannel(null)}
+        />
       ) : myBillTab ? (
-        <Suspense
-          fallback={
-            <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#f3f8f4]">
-              <Loader2 className="h-6 w-6 animate-spin text-[#0d7a47]" aria-hidden="true" />
-            </div>
-          }
-        >
-          <MyBillView
-            initialTab={myBillTab}
-            withdrawals={portfolio.withdrawals}
-            deposits={portfolio.deposits}
-            onTabChange={(tab) => setMyBillTab(tab)}
-            onBack={() => setMyBillTab(null)}
-            onRequestWithdraw={() => setWithdrawOpen(true)}
-            onRequestRecharge={() => setRechargeOpen(true)}
-          />
-        </Suspense>
+        <MyBillView
+          initialTab={myBillTab}
+          withdrawals={portfolio.withdrawals}
+          deposits={portfolio.deposits}
+          onTabChange={(tab) => setMyBillTab(tab)}
+          onBack={() => setMyBillTab(null)}
+          onRequestWithdraw={() => setWithdrawOpen(true)}
+          onRequestRecharge={() => setRechargeOpen(true)}
+        />
       ) : (
         <>
           {/* Sticky Top App Bar */}
@@ -1090,15 +1017,11 @@ export function EcoVoltDashboard({
               }`
         }
       >
-        <AnimatePresence mode="wait" initial={false}>
+        <>
           {/* TAB 1: HOME (Matches EcoVolt Screenshot Structure in Our Site's Colors) */}
           {activeTab === 'home' && (
-            <motion.div
+            <div
               key="tab-home"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.16 }}
               className="space-y-5 lg:grid lg:grid-cols-12 lg:items-start lg:gap-7 lg:space-y-0"
             >
               {/* Left / Primary Column */}
@@ -1265,17 +1188,13 @@ export function EcoVoltDashboard({
                 {/* Flagship Facility Plan Card */}
                 <ContainerPlanCard plan={CONTAINER_PLANS[0]} onInvest={setSelectedPlan} priority />
               </div>
-            </motion.div>
+            </div>
           )}
 
           {/* TAB 2: RENT (All Facility Plans) */}
           {activeTab === 'rent' && (
-            <motion.div
+            <div
               key="tab-rent"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.16 }}
               className="space-y-5"
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1301,17 +1220,13 @@ export function EcoVoltDashboard({
                   <ContainerPlanCard key={plan.id} plan={plan} onInvest={setSelectedPlan} />
                 ))}
               </div>
-            </motion.div>
+            </div>
           )}
 
           {/* TAB 3: MY EARNINGS (Active Units & Daily Collection) */}
           {activeTab === 'earnings' && (
-            <motion.div
+            <div
               key="tab-earnings"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.16 }}
               className="space-y-6"
             >
               <div className="rounded-[20px] bg-[#0f472c] p-6 text-white shadow-[0_12px_28px_-12px_rgba(12,56,28,0.28)]">
@@ -1446,17 +1361,13 @@ export function EcoVoltDashboard({
                   })}
                 </div>
               )}
-            </motion.div>
+            </div>
           )}
 
           {/* TAB 4: DIVIDEND & SHARED PROFIT HISTORY */}
           {activeTab === 'dividend' && (
-            <motion.div
+            <div
               key="tab-dividend"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.16 }}
               className="space-y-5"
             >
               {/* Fresh Profit & Shared Profit Summary Card (No Recharge/Withdraw clutter) */}
@@ -1528,69 +1439,55 @@ export function EcoVoltDashboard({
                   </div>
                 )}
               </section>
-            </motion.div>
+            </div>
           )}
 
           {/* TAB 5: CLEAN BORDERLESS PROFILE */}
           {activeTab === 'user' && (
-            <motion.div
-              key="tab-user"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.16 }}
-            >
-              <Suspense
-                fallback={
-                  <div className="flex min-h-[50vh] w-full items-center justify-center">
-                    <Loader2 className="h-6 w-6 animate-spin text-[#0d7a47]" aria-hidden="true" />
-                  </div>
-                }
-              >
-                <UserProfileView
-                  account={account}
-                  portfolio={portfolio}
-                  paymentSettings={paymentSettings}
-                  initialSheet={activeProfileSheet}
-                  requestedSheet={requestedProfileSheet}
-                  onClearRequestedSheet={() => setRequestedProfileSheet(null)}
-                  onSheetChange={setActiveProfileSheet}
-                  onOpenRecharge={() => setRechargeOpen(true)}
-                  onOpenWithdraw={() => setWithdrawOpen(true)}
-                  onOpenBills={() => setMyBillTab('withdrawals')}
-                  onOpenShare={() => setShareOpen(true)}
-                  onCreditBonus={handleCreditBonus}
-                  onPortfolioUpdated={(nextPortfolio) => {
-                    setPortfolio(nextPortfolio);
-                  }}
-                  onBankCardUpdated={(card) => {
-                    setBoundBankCard(card);
-                  }}
-                  onPaymentSettingsUpdated={(nextSettings) => {
-                    setPaymentSettings(nextSettings);
-                  }}
-                  onRefreshRemotePortfolio={async () => {
-                    if (!isSupabaseConfigured) return;
-                    const remote = await loadPortfolioFromSupabase(account.id);
-                    if (remote) {
-                      const { sanitized } = sanitizePortfolioData(remote);
-                      setPortfolio(sanitized);
-                    }
-                  }}
-                  onUpdateLoginPassword={async (currentLoginPass, newLoginPass) => {
-                    const res = await onUpdateLoginPassword(currentLoginPass, newLoginPass);
-                    if (res.ok) {
-                      showToast('লগইন পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে।');
-                    }
-                    return res;
-                  }}
-                  onSubPageChange={setProfileSubPageOpen}
-                  onLogout={onLogout}
-                />
-              </Suspense>
-            </motion.div>
+            <div key="tab-user">
+              <UserProfileView
+                account={account}
+                portfolio={portfolio}
+                paymentSettings={paymentSettings}
+                initialSheet={activeProfileSheet}
+                requestedSheet={requestedProfileSheet}
+                onClearRequestedSheet={() => setRequestedProfileSheet(null)}
+                onSheetChange={setActiveProfileSheet}
+                onOpenRecharge={() => setRechargeOpen(true)}
+                onOpenWithdraw={() => setWithdrawOpen(true)}
+                onOpenBills={() => setMyBillTab('withdrawals')}
+                onOpenShare={() => setShareOpen(true)}
+                onCreditBonus={handleCreditBonus}
+                onPortfolioUpdated={(nextPortfolio) => {
+                  setPortfolio(nextPortfolio);
+                }}
+                onBankCardUpdated={(card) => {
+                  setBoundBankCard(card);
+                }}
+                onPaymentSettingsUpdated={(nextSettings) => {
+                  setPaymentSettings(nextSettings);
+                }}
+                onRefreshRemotePortfolio={async () => {
+                  if (!isSupabaseConfigured) return;
+                  const remote = await loadPortfolioFromSupabase(account.id);
+                  if (remote) {
+                    const { sanitized } = sanitizePortfolioData(remote);
+                    setPortfolio(sanitized);
+                  }
+                }}
+                onUpdateLoginPassword={async (currentLoginPass, newLoginPass) => {
+                  const res = await onUpdateLoginPassword(currentLoginPass, newLoginPass);
+                  if (res.ok) {
+                    showToast('লগইন পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে।');
+                  }
+                  return res;
+                }}
+                onSubPageChange={setProfileSubPageOpen}
+                onLogout={onLogout}
+              />
+            </div>
           )}
-        </AnimatePresence>
+        </>
       </main>
 
       {!profileSubPageOpen && (

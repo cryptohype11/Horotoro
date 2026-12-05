@@ -31,6 +31,24 @@ function getClaimStorageKey(userId: string): string {
   return `evergreen_team_claims_v1_${userId}`;
 }
 
+function getTeamCacheKey(userId: string): string {
+  return `equinix_team_cache_v1_${userId}`;
+}
+
+function loadCachedTeam(userId: string): { code?: string; members: RealTeamMember[] } | null {
+  try {
+    const raw = localStorage.getItem(getTeamCacheKey(userId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { code?: string; members?: RealTeamMember[] };
+    if (Array.isArray(parsed.members)) {
+      return { code: parsed.code, members: parsed.members };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
 export function MyTeamView({ account, onClose }: MyTeamViewProps) {
   const [selectedVipIndex, setSelectedVipIndex] = useState<number | null>(null);
   const [filterTier, setFilterTier] = useState<1 | 2 | 3>(() => {
@@ -59,11 +77,14 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
     ok: false,
   });
 
+  const [initialTeamCache] = useState(() => loadCachedTeam(account.id));
   const [referralCode, setReferralCode] = useState<string>(
-    () => account.referralCode || deriveReferralCode(account.id)
+    () => initialTeamCache?.code || account.referralCode || deriveReferralCode(account.id)
   );
-  const [members, setMembers] = useState<RealTeamMember[]>([]);
-  const [isLoadingTeam, setIsLoadingTeam] = useState<boolean>(isSupabaseConfigured);
+  const [members, setMembers] = useState<RealTeamMember[]>(() => initialTeamCache?.members ?? []);
+  const [isLoadingTeam, setIsLoadingTeam] = useState<boolean>(
+    () => isSupabaseConfigured && !initialTeamCache
+  );
   const [isSubmittingClaim, setIsSubmittingClaim] = useState(false);
 
   const [claimedRewards, setClaimedRewards] = useState<Record<string, boolean>>(() => {
@@ -116,19 +137,28 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
 
     let cancelled = false;
 
+    const applyRemoteTeam = (res: { code: string; members: RealTeamMember[] } | null) => {
+      if (cancelled || !res) return;
+      if (res.code) setReferralCode(res.code);
+      setMembers(res.members);
+      try {
+        localStorage.setItem(getTeamCacheKey(account.id), JSON.stringify(res));
+      } catch {
+        // Ignore storage quota errors
+      }
+    };
+
     const refreshTeam = () => {
       if (!isSupabaseConfigured) {
         setMembers([]);
         setIsLoadingTeam(false);
         return;
       }
-      setIsLoadingTeam(true);
+      if (!loadCachedTeam(account.id)) {
+        setIsLoadingTeam(true);
+      }
       fetchMyTeamFromSupabase()
-        .then((res) => {
-          if (cancelled || !res) return;
-          if (res.code) setReferralCode(res.code);
-          setMembers(res.members);
-        })
+        .then(applyRemoteTeam)
         .finally(() => {
           if (!cancelled) setIsLoadingTeam(false);
         });
@@ -138,11 +168,7 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
 
     const onWindowFocus = () => {
       if (isSupabaseConfigured) {
-        fetchMyTeamFromSupabase().then((res) => {
-          if (cancelled || !res) return;
-          if (res.code) setReferralCode(res.code);
-          setMembers(res.members);
-        });
+        fetchMyTeamFromSupabase().then(applyRemoteTeam);
       }
     };
     window.addEventListener('focus', onWindowFocus);

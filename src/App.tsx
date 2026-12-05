@@ -12,11 +12,7 @@ const TermsModal = lazy(() =>
 const ForgotPasswordModal = lazy(() =>
   import('./components/ForgotPasswordModal').then((m) => ({ default: m.ForgotPasswordModal }))
 );
-const EcoVoltDashboard = lazy(() =>
-  import('./components/dashboard/EcoVoltDashboard').then((m) => ({
-    default: m.EcoVoltDashboard,
-  }))
-);
+import { EcoVoltDashboard } from './components/dashboard/EcoVoltDashboard';
 import {
   deriveReferralCode,
   fetchUserAccountFromSupabase,
@@ -30,10 +26,85 @@ import {
 import { clearPersistedDashboardNav } from './lib/navPersistence';
 
 const AUTH_MODE_SESSION_KEY = 'equinix_auth_mode_v1';
+const CACHED_ACCOUNT_KEY = 'equinix_cached_account_v1';
 
 const STORAGE_ACCOUNTS_KEY = 'sobuj_prantor_accounts_v1';
 const STORAGE_REMEMBER_KEY = 'sobuj_prantor_remembered_user_v1';
 const STORAGE_SESSION_KEY = 'sobuj_prantor_active_user_id_v1';
+
+function hasSupabaseAuthSessionHint(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const hash = window.location.hash.toLowerCase();
+    const search = window.location.search.toLowerCase();
+    if (
+      hash.includes('access_token=') ||
+      hash.includes('refresh_token=') ||
+      hash.includes('type=recovery') ||
+      search.includes('code=')
+    ) {
+      return true;
+    }
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('sb-') && key.endsWith('-auth-token')) {
+        const val = localStorage.getItem(key);
+        if (val && val.includes('access_token')) return true;
+      }
+    }
+  } catch {
+    // Ignore storage access issues
+  }
+  return false;
+}
+
+function loadCachedSupabaseAccount(): UserAccount | null {
+  if (!isSupabaseConfigured || typeof window === 'undefined') return null;
+  if (!hasSupabaseAuthSessionHint()) return null;
+  try {
+    const raw = localStorage.getItem(CACHED_ACCOUNT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<UserAccount>;
+    if (typeof parsed.id === 'string' && typeof parsed.username === 'string' && typeof parsed.email === 'string') {
+      return {
+        id: parsed.id,
+        username: parsed.username,
+        email: parsed.email,
+        password: '',
+        withdrawalPassword: '',
+        referralCode: typeof parsed.referralCode === 'string' ? parsed.referralCode : '',
+        isAdmin: Boolean(parsed.isAdmin),
+        createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : new Date().toISOString(),
+      };
+    }
+  } catch {
+    // Ignore parse errors
+  }
+  return null;
+}
+
+function saveCachedSupabaseAccount(account: UserAccount | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!account) {
+      localStorage.removeItem(CACHED_ACCOUNT_KEY);
+      return;
+    }
+    localStorage.setItem(
+      CACHED_ACCOUNT_KEY,
+      JSON.stringify({
+        id: account.id,
+        username: account.username,
+        email: account.email,
+        referralCode: account.referralCode ?? '',
+        isAdmin: Boolean(account.isAdmin),
+        createdAt: account.createdAt,
+      })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function loadStoredAccounts(): UserAccount[] {
   try {
@@ -73,8 +144,11 @@ export default function App() {
       return null;
     }
   });
-  const [supabaseAccount, setSupabaseAccount] = useState<UserAccount | null>(null);
-  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(isSupabaseConfigured);
+  const [initialCachedAccount] = useState<UserAccount | null>(() => loadCachedSupabaseAccount());
+  const [supabaseAccount, setSupabaseAccount] = useState<UserAccount | null>(initialCachedAccount);
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(
+    () => isSupabaseConfigured && !initialCachedAccount && hasSupabaseAuthSessionHint()
+  );
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
 
@@ -129,6 +203,7 @@ export default function App() {
       if (!user) {
         if (!cancelled) {
           setSupabaseAccount(null);
+          saveCachedSupabaseAccount(null);
           setIsAuthChecking(false);
         }
         return;
@@ -145,6 +220,7 @@ export default function App() {
 
       if (!cancelled) {
         setSupabaseAccount(profile);
+        saveCachedSupabaseAccount(profile);
         setIsAuthChecking(false);
       }
     };
@@ -170,6 +246,7 @@ export default function App() {
       if (event === 'SIGNED_OUT') {
         if (!cancelled) {
           setSupabaseAccount(null);
+          saveCachedSupabaseAccount(null);
           setIsAuthChecking(false);
         }
         return;
@@ -482,6 +559,7 @@ export default function App() {
       setSupabaseAccount(null);
     }
     clearPersistedDashboardNav(logoutUserId);
+    saveCachedSupabaseAccount(null);
     setActiveUserId(null);
     setMode('login');
     setPassword('');
@@ -508,19 +586,11 @@ export default function App() {
 
   if (activeAccount && !recoveryOpen) {
     return (
-      <Suspense
-        fallback={
-          <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#f3f8f4] text-[#10291a]">
-            <Loader2 className="h-7 w-7 animate-spin text-[#0d7a47]" aria-hidden="true" />
-          </div>
-        }
-      >
-        <EcoVoltDashboard
-          account={activeAccount}
-          onUpdateLoginPassword={handleUpdateLoginPassword}
-          onLogout={handleLogout}
-        />
-      </Suspense>
+      <EcoVoltDashboard
+        account={activeAccount}
+        onUpdateLoginPassword={handleUpdateLoginPassword}
+        onLogout={handleLogout}
+      />
     );
   }
 
