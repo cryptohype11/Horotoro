@@ -36,6 +36,7 @@ export interface RealTeamMember {
   date: string;
   lv: 1 | 2 | 3;
   active: boolean;
+  recharged?: boolean;
   amount: number;
   fresh: boolean;
 }
@@ -240,13 +241,16 @@ export async function fetchUserAccountFromSupabase(
     };
 
     if (derivedAccount.withdrawalPassword && /^\d{6}$/.test(derivedAccount.withdrawalPassword)) {
-      await supabase.from('profiles').insert({
-        id: userId,
-        username: derivedAccount.username,
-        email: derivedAccount.email,
-        withdrawal_password: derivedAccount.withdrawalPassword,
-        referral_code: derivedReferral,
-      });
+      await supabase.from('profiles').upsert(
+        {
+          id: userId,
+          username: derivedAccount.username,
+          email: derivedAccount.email,
+          withdrawal_password: derivedAccount.withdrawalPassword,
+          referral_code: derivedReferral,
+        },
+        { onConflict: 'id', ignoreDuplicates: true }
+      );
 
       const cleanInvite = normalizeInviteCodeInput(fallbackMeta.inviteCode ?? '');
       if (cleanInvite) {
@@ -357,7 +361,7 @@ export async function signUpWithSupabase(params: {
       withdrawal_password: params.withdrawalPassword,
       referral_code: generatedReferral,
     },
-    { onConflict: 'id' }
+    { onConflict: 'id', ignoreDuplicates: true }
   );
 
   if (profileError) {

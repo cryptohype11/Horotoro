@@ -102,10 +102,12 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
 
     let cancelled = false;
 
-    if (!isSupabaseConfigured) {
-      setMembers([]);
-      setIsLoadingTeam(false);
-    } else {
+    const refreshTeam = () => {
+      if (!isSupabaseConfigured) {
+        setMembers([]);
+        setIsLoadingTeam(false);
+        return;
+      }
       setIsLoadingTeam(true);
       fetchMyTeamFromSupabase()
         .then((res) => {
@@ -116,7 +118,20 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
         .finally(() => {
           if (!cancelled) setIsLoadingTeam(false);
         });
-    }
+    };
+
+    refreshTeam();
+
+    const onWindowFocus = () => {
+      if (isSupabaseConfigured) {
+        fetchMyTeamFromSupabase().then((res) => {
+          if (cancelled || !res) return;
+          if (res.code) setReferralCode(res.code);
+          setMembers(res.members);
+        });
+      }
+    };
+    window.addEventListener('focus', onWindowFocus);
 
     let localClaims: Record<string, boolean> = {};
     try {
@@ -157,6 +172,7 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
 
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', onWindowFocus);
     };
   }, [account.id, account.referralCode]);
 
@@ -525,7 +541,28 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
             </section>
 
             <section className="mb-[12px] rounded-[14px] border border-[#eceff2] bg-white px-[14px] pb-[4px] pt-[14px]">
-              <h3 className="m-0 mb-[10px] text-[16px] font-semibold text-[#1c2430]">সদস্য তালিকা</h3>
+              <div className="mb-[10px] flex items-center justify-between gap-2">
+                <h3 className="m-0 text-[16px] font-semibold text-[#1c2430]">সদস্য তালিকা</h3>
+                {isSupabaseConfigured && (
+                  <button
+                    type="button"
+                    disabled={isLoadingTeam}
+                    onClick={() => {
+                      setIsLoadingTeam(true);
+                      fetchMyTeamFromSupabase()
+                        .then((res) => {
+                          if (!res) return;
+                          if (res.code) setReferralCode(res.code);
+                          setMembers(res.members);
+                        })
+                        .finally(() => setIsLoadingTeam(false));
+                    }}
+                    className="cursor-pointer rounded-[8px] border border-[#eceff2] bg-[#f5f6f8] px-[10px] py-[4px] text-[12.5px] font-medium text-[#178a5a] disabled:opacity-60"
+                  >
+                    {isLoadingTeam ? 'লোড হচ্ছে...' : 'রিফ্রেশ'}
+                  </button>
+                )}
+              </div>
               <div className="-mx-[14px] mb-[12px] flex border-b border-[#eceff2] px-[14px]">
                 {[
                   { lv: 1 as const, label: 'প্রথম স্তর' },
@@ -578,11 +615,11 @@ export function MyTeamView({ account, onClose }: MyTeamViewProps) {
                       <div className="text-right font-semibold text-[#1c2430]">
                         ৳ {bn(m.amount)}
                         <small
-                          className={`block text-[13px] font-normal ${
-                            m.active ? 'text-[#178a5a]' : 'text-[#c0503a]'
+                          className={`block text-[13px] font-medium ${
+                            (m.recharged ?? m.active) ? 'text-[#178a5a]' : 'text-[#c0503a]'
                           }`}
                         >
-                          {m.active ? 'সক্রিয়' : 'নিষ্ক্রিয়'}
+                          {(m.recharged ?? m.active) ? 'উপস্থিত' : 'অনুপস্থিত'}
                         </small>
                       </div>
                     </div>

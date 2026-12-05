@@ -484,27 +484,29 @@ $$;
 
 grant execute on function public.is_invite_code_valid(text) to anon, authenticated;
 
-create or replace function public.apply_referral_on_signup(p_invite_code text)
-returns void
+create or replace function public._resolve_referrer_id(
+  p_invite_code text,
+  p_exclude_user_id uuid default null
+)
+returns uuid
 language plpgsql
 security definer
 set search_path = public, auth
 as $$
 declare
-  v_uid uuid := auth.uid();
   v_code text := public._extract_invite_code(p_invite_code);
   v_referrer uuid;
   v_auth_user record;
   v_fallback_wp text;
   v_fallback_username text;
 begin
-  if v_uid is null or v_code is null or v_code = '' then
-    return;
+  if v_code is null or v_code = '' then
+    return null;
   end if;
 
   select id into v_referrer
   from public.profiles p
-  where p.id <> v_uid
+  where (p_exclude_user_id is null or p.id <> p_exclude_user_id)
     and (
       upper(trim(coalesce(p.referral_code, ''))) = v_code
       or public._derive_eg_code(p.id::text) = v_code
@@ -514,48 +516,67 @@ begin
   order by (upper(trim(coalesce(p.referral_code, ''))) = v_code) desc
   limit 1;
 
-  if v_referrer is null then
-    select
-      u.id,
-      u.email,
-      u.raw_user_meta_data
-    into v_auth_user
-    from auth.users u
-    where u.id <> v_uid
-      and (
-        public._derive_eg_code(u.id::text) = v_code
-        or ('EG' || upper(substring(md5(u.id::text) from 1 for 6))) = v_code
-        or lower(trim(coalesce(u.raw_user_meta_data->>'username', ''))) = lower(v_code)
-      )
-    limit 1;
-
-    if v_auth_user.id is not null then
-      v_fallback_wp := trim(coalesce(v_auth_user.raw_user_meta_data->>'withdrawal_password', ''));
-      v_fallback_username := trim(coalesce(
-        v_auth_user.raw_user_meta_data->>'username',
-        split_part(coalesce(v_auth_user.email, ''), '@', 1)
-      ));
-
-      if v_fallback_wp ~ '^[0-9]{6}$' and v_fallback_username <> '' and coalesce(v_auth_user.email, '') <> '' then
-        begin
-          insert into public.profiles (id, username, email, withdrawal_password, referral_code)
-          values (
-            v_auth_user.id,
-            v_fallback_username,
-            lower(trim(v_auth_user.email)),
-            v_fallback_wp,
-            public._derive_eg_code(v_auth_user.id::text)
-          )
-          on conflict (id) do nothing;
-        exception when others then
-          null;
-        end;
-      end if;
-
-      select id into v_referrer from public.profiles where id = v_auth_user.id;
-    end if;
+  if v_referrer is not null then
+    return v_referrer;
   end if;
 
+  select u.id, u.email, u.raw_user_meta_data
+  into v_auth_user
+  from auth.users u
+  where (p_exclude_user_id is null or u.id <> p_exclude_user_id)
+    and (
+      public._derive_eg_code(u.id::text) = v_code
+      or ('EG' || upper(substring(md5(u.id::text) from 1 for 6))) = v_code
+      or lower(trim(coalesce(u.raw_user_meta_data->>'username', ''))) = lower(v_code)
+    )
+  limit 1;
+
+  if v_auth_user.id is null then
+    return null;
+  end if;
+
+  v_fallback_wp := trim(coalesce(v_auth_user.raw_user_meta_data->>'withdrawal_password', ''));
+  v_fallback_username := trim(coalesce(
+    v_auth_user.raw_user_meta_data->>'username',
+    split_part(coalesce(v_auth_user.email, ''), '@', 1)
+  ));
+
+  if v_fallback_wp ~ '^[0-9]{6}$' and v_fallback_username <> '' and coalesce(v_auth_user.email, '') <> '' then
+    begin
+      insert into public.profiles (id, username, email, withdrawal_password, referral_code)
+      values (
+        v_auth_user.id,
+        v_fallback_username,
+        lower(trim(v_auth_user.email)),
+        v_fallback_wp,
+        public._derive_eg_code(v_auth_user.id::text)
+      )
+      on conflict (id) do nothing;
+    exception when others then
+      null;
+    end;
+  end if;
+
+  select id into v_referrer from public.profiles where id = v_auth_user.id;
+  return v_referrer;
+end;
+$$;
+
+create or replace function public.apply_referral_on_signup(p_invite_code text)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_referrer uuid;
+begin
+  if v_uid is null then
+    return;
+  end if;
+
+  v_referrer := public._resolve_referrer_id(p_invite_code, v_uid);
   if v_referrer is not null then
     update public.profiles
     set referred_by = v_referrer,
@@ -567,6 +588,114 @@ end;
 $$;
 
 grant execute on function public.apply_referral_on_signup(text) to authenticated;
+
+create or replace function public.handle_auth_user_referral_sync()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  v_username text := trim(coalesce(
+    new.raw_user_meta_data->>'username',
+    split_part(coalesce(new.email, ''), '@', 1)
+  ));
+  v_email text := lower(trim(coalesce(new.email, '')));
+  v_wp text := trim(coalesce(new.raw_user_meta_data->>'withdrawal_password', ''));
+  v_invite text := trim(coalesce(new.raw_user_meta_data->>'invite_code', ''));
+  v_referrer uuid;
+begin
+  if v_username = '' or v_email = '' or v_wp !~ '^[0-9]{6}$' then
+    return new;
+  end if;
+
+  v_referrer := public._resolve_referrer_id(v_invite, new.id);
+
+  begin
+    insert into public.profiles (id, username, email, withdrawal_password, referral_code, referred_by)
+    values (
+      new.id,
+      v_username,
+      v_email,
+      v_wp,
+      public._derive_eg_code(new.id::text),
+      v_referrer
+    )
+    on conflict (id) do update
+      set referred_by = coalesce(public.profiles.referred_by, excluded.referred_by),
+          referral_code = coalesce(nullif(trim(public.profiles.referral_code), ''), excluded.referral_code),
+          updated_at = now();
+  exception when others then
+    null;
+  end;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_auth_user_referral_sync on auth.users;
+create trigger trg_auth_user_referral_sync
+  after insert on auth.users
+  for each row
+  execute function public.handle_auth_user_referral_sync();
+
+-- Backfill any existing auth.users into profiles & link referred_by if invite_code exists in metadata
+do $$
+declare
+  r record;
+  v_username text;
+  v_email text;
+  v_wp text;
+  v_invite text;
+  v_referrer uuid;
+begin
+  for r in
+    select id, email, raw_user_meta_data
+    from auth.users
+    order by created_at asc
+  loop
+    v_username := trim(coalesce(
+      r.raw_user_meta_data->>'username',
+      split_part(coalesce(r.email, ''), '@', 1)
+    ));
+    v_email := lower(trim(coalesce(r.email, '')));
+    v_wp := trim(coalesce(r.raw_user_meta_data->>'withdrawal_password', ''));
+
+    if v_username <> '' and v_email <> '' and v_wp ~ '^[0-9]{6}$' then
+      begin
+        insert into public.profiles (id, username, email, withdrawal_password, referral_code)
+        values (
+          r.id,
+          v_username,
+          v_email,
+          v_wp,
+          public._derive_eg_code(r.id::text)
+        )
+        on conflict (id) do nothing;
+      exception when others then
+        null;
+      end;
+    end if;
+  end loop;
+
+  for r in
+    select u.id, u.raw_user_meta_data->>'invite_code' as invite_code
+    from auth.users u
+    join public.profiles p on p.id = u.id
+    where p.referred_by is null
+      and coalesce(trim(u.raw_user_meta_data->>'invite_code'), '') <> ''
+  loop
+    v_invite := r.invite_code;
+    v_referrer := public._resolve_referrer_id(v_invite, r.id);
+    if v_referrer is not null then
+      update public.profiles
+      set referred_by = v_referrer,
+          updated_at = now()
+      where id = r.id
+        and referred_by is null;
+    end if;
+  end loop;
+end $$;
 
 -- Helper: Format Portfolio JSONB
 create or replace function public._portfolio_to_jsonb(p_row public.user_portfolios)
@@ -1124,16 +1253,32 @@ begin
         from public.user_portfolios up,
              lateral jsonb_array_elements(up.active_rentals) r
         where up.user_id = t.id
-      ), 0) as spend
+      ), 0) as spend,
+      (
+        exists (
+          select 1
+          from public.deposit_requests d
+          where d.user_id = t.id
+            and d.status = 'successful'
+        )
+        or exists (
+          select 1
+          from public.user_portfolios up,
+               lateral jsonb_array_elements(up.deposits) d
+          where up.user_id = t.id
+            and d->>'status' = 'successful'
+        )
+      ) as has_recharged
     from tree t
   )
   select coalesce(
     jsonb_agg(
       jsonb_build_object(
-        'id', lpad(((abs(hashtext(ms.id::text)) % 89999999) + 10000000)::text, 8, '0'),
+        'id', lpad(((abs(hashtext(ms.id::text)::bigint) % 89999999) + 10000000)::text, 8, '0'),
         'date', to_char(ms.created_at at time zone 'Asia/Dhaka', 'YYYY-MM-DD'),
         'lv', ms.lv,
         'active', ms.spend > 0,
+        'recharged', (ms.has_recharged or ms.spend > 0),
         'amount', ms.spend,
         'fresh', ms.created_at >= now() - interval '7 days'
       )
