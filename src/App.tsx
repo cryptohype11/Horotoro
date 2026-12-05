@@ -21,10 +21,11 @@ import {
   deriveReferralCode,
   fetchUserAccountFromSupabase,
   isSupabaseConfigured,
+  normalizeInviteCodeInput,
   signInWithSupabase,
   signUpWithSupabase,
   supabase,
-  verifyAndUpdateWithdrawalPasswordInSupabase,
+  verifyAndUpdateLoginPasswordInSupabase,
 } from './lib/supabase';
 
 const STORAGE_ACCOUNTS_KEY = 'sobuj_prantor_accounts_v1';
@@ -246,12 +247,13 @@ export default function App() {
     if (isSupabaseConfigured) {
       try {
         if (mode === 'register') {
+          const normalizedInvite = normalizeInviteCodeInput(inviteCode);
           const result = await signUpWithSupabase({
             username: trimmedUser,
             email: trimmedEmail,
             password,
             withdrawalPassword: withdrawalPassword.trim(),
-            inviteCode: inviteCode.trim() || undefined,
+            inviteCode: normalizedInvite || undefined,
           });
 
           if (result.errorMessage) {
@@ -404,40 +406,43 @@ export default function App() {
     );
   };
 
-  const handleUpdateWithdrawalPassword = async (
-    newWithdrawalPassword: string,
-    currentLoginPassword: string
+  const handleUpdateLoginPassword = async (
+    currentLoginPassword: string,
+    newLoginPassword: string
   ): Promise<{ ok: boolean; error?: string }> => {
     if (!activeAccount) {
       return { ok: false, error: 'কোনো সক্রিয় অ্যাকাউন্ট পাওয়া যায়নি।' };
     }
 
+    if (newLoginPassword.length < 6) {
+      return { ok: false, error: 'নতুন লগইন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' };
+    }
+    if (newLoginPassword === currentLoginPassword) {
+      return { ok: false, error: 'নতুন লগইন পাসওয়ার্ড বর্তমান পাসওয়ার্ড থেকে আলাদা হতে হবে।' };
+    }
+    if (
+      activeAccount.withdrawalPassword &&
+      newLoginPassword.trim() === activeAccount.withdrawalPassword.trim()
+    ) {
+      return { ok: false, error: 'লগইন পাসওয়ার্ড এবং উত্তোলন পাসওয়ার্ড একই হবে না।' };
+    }
+
     if (isSupabaseConfigured) {
-      const result = await verifyAndUpdateWithdrawalPasswordInSupabase({
-        userId: activeAccount.id,
+      return await verifyAndUpdateLoginPasswordInSupabase({
         email: activeAccount.email,
         currentLoginPassword,
-        newWithdrawalPassword,
+        newLoginPassword,
+        withdrawalPassword: activeAccount.withdrawalPassword,
       });
-
-      if (result.ok) {
-        setSupabaseAccount((prev) =>
-          prev ? { ...prev, withdrawalPassword: newWithdrawalPassword } : prev
-        );
-      }
-      return result;
     }
 
     if (currentLoginPassword !== activeAccount.password) {
       return { ok: false, error: 'বর্তমান লগইন পাসওয়ার্ড সঠিক নয়।' };
     }
-    if (newWithdrawalPassword.trim() === activeAccount.password.trim()) {
-      return { ok: false, error: 'উত্তোলন পাসওয়ার্ড এবং লগইন পাসওয়ার্ড একই হবে না।' };
-    }
 
     setAccounts((prev) =>
       prev.map((acc) =>
-        acc.id === activeAccount.id ? { ...acc, withdrawalPassword: newWithdrawalPassword } : acc
+        acc.id === activeAccount.id ? { ...acc, password: newLoginPassword } : acc
       )
     );
     return { ok: true };
@@ -486,7 +491,7 @@ export default function App() {
       >
         <EcoVoltDashboard
           account={activeAccount}
-          onUpdateWithdrawalPassword={handleUpdateWithdrawalPassword}
+          onUpdateLoginPassword={handleUpdateLoginPassword}
           onLogout={handleLogout}
         />
       </Suspense>
@@ -635,7 +640,11 @@ export default function App() {
                   <GlassInput
                     value={inviteCode}
                     onChange={(val) => {
-                      setInviteCode(val.toUpperCase());
+                      const next =
+                        val.includes('invite=') || val.includes('ref=')
+                          ? normalizeInviteCodeInput(val)
+                          : val.toUpperCase();
+                      setInviteCode(next);
                       clearFieldError('inviteCode');
                     }}
                     placeholder="আমন্ত্রণ কোড (ঐচ্ছিক)"

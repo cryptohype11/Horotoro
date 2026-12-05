@@ -80,8 +80,53 @@ create trigger trg_profiles_unique_identity
   for each row
   execute function public.enforce_unique_profile_identity();
 
+create or replace function public._extract_invite_code(p_raw text)
+returns text
+language sql
+immutable
+as $$
+  select upper(trim(
+    coalesce(
+      nullif((regexp_match(coalesce(p_raw, ''), '[?&](?:invite|ref)=([^&#\s]+)', 'i'))[1], ''),
+      trim(coalesce(p_raw, ''))
+    )
+  ));
+$$;
+
+create or replace function public._derive_eg_code(p_seed text)
+returns text
+language plpgsql
+immutable
+as $$
+declare
+  v_h bigint := 2166136261;
+  v_prime bigint := 16777619;
+  v_mask bigint := 4294967295;
+  v_len integer := coalesce(length(p_seed), 0);
+  v_i integer;
+  v_alphabet text := '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  v_b36 text := '';
+begin
+  for v_i in 1..v_len loop
+    v_h := (v_h # ascii(substring(p_seed from v_i for 1))::bigint) & v_mask;
+    v_h := (v_h * v_prime) & v_mask;
+  end loop;
+
+  if v_h = 0 then
+    v_b36 := '0';
+  else
+    while v_h > 0 loop
+      v_b36 := substr(v_alphabet, (v_h % 36)::integer + 1, 1) || v_b36;
+      v_h := v_h / 36;
+    end loop;
+  end if;
+
+  return 'EG' || substring(lpad(v_b36, 6, '0') from 1 for 6);
+end;
+$$;
+
 update public.profiles
-set referral_code = 'EG' || upper(substring(md5(id::text) from 1 for 6))
+set referral_code = public._derive_eg_code(id::text)
 where referral_code is null or trim(referral_code) = '';
 
 create table if not exists public.user_portfolios (
@@ -405,15 +450,36 @@ grant execute on function public.is_email_available(text) to anon, authenticated
 
 create or replace function public.is_invite_code_valid(p_code text)
 returns boolean
-language sql
+language plpgsql
 security definer
-set search_path = public
+set search_path = public, auth
 as $$
-  select exists (
+declare
+  v_code text := public._extract_invite_code(p_code);
+begin
+  if v_code is null or v_code = '' then
+    return false;
+  end if;
+
+  if exists (
     select 1
-    from public.profiles
-    where upper(referral_code) = upper(trim(p_code))
+    from public.profiles p
+    where upper(trim(coalesce(p.referral_code, ''))) = v_code
+       or public._derive_eg_code(p.id::text) = v_code
+       or ('EG' || upper(substring(md5(p.id::text) from 1 for 6))) = v_code
+       or lower(trim(coalesce(p.username, ''))) = lower(v_code)
+  ) then
+    return true;
+  end if;
+
+  return exists (
+    select 1
+    from auth.users u
+    where public._derive_eg_code(u.id::text) = v_code
+       or ('EG' || upper(substring(md5(u.id::text) from 1 for 6))) = v_code
+       or lower(trim(coalesce(u.raw_user_meta_data->>'username', ''))) = lower(v_code)
   );
+end;
 $$;
 
 grant execute on function public.is_invite_code_valid(text) to anon, authenticated;
@@ -422,21 +488,73 @@ create or replace function public.apply_referral_on_signup(p_invite_code text)
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, auth
 as $$
 declare
   v_uid uuid := auth.uid();
+  v_code text := public._extract_invite_code(p_invite_code);
   v_referrer uuid;
+  v_auth_user record;
+  v_fallback_wp text;
+  v_fallback_username text;
 begin
-  if v_uid is null or p_invite_code is null or trim(p_invite_code) = '' then
+  if v_uid is null or v_code is null or v_code = '' then
     return;
   end if;
 
   select id into v_referrer
-  from public.profiles
-  where upper(referral_code) = upper(trim(p_invite_code))
-    and id <> v_uid
+  from public.profiles p
+  where p.id <> v_uid
+    and (
+      upper(trim(coalesce(p.referral_code, ''))) = v_code
+      or public._derive_eg_code(p.id::text) = v_code
+      or ('EG' || upper(substring(md5(p.id::text) from 1 for 6))) = v_code
+      or lower(trim(coalesce(p.username, ''))) = lower(v_code)
+    )
+  order by (upper(trim(coalesce(p.referral_code, ''))) = v_code) desc
   limit 1;
+
+  if v_referrer is null then
+    select
+      u.id,
+      u.email,
+      u.raw_user_meta_data
+    into v_auth_user
+    from auth.users u
+    where u.id <> v_uid
+      and (
+        public._derive_eg_code(u.id::text) = v_code
+        or ('EG' || upper(substring(md5(u.id::text) from 1 for 6))) = v_code
+        or lower(trim(coalesce(u.raw_user_meta_data->>'username', ''))) = lower(v_code)
+      )
+    limit 1;
+
+    if v_auth_user.id is not null then
+      v_fallback_wp := trim(coalesce(v_auth_user.raw_user_meta_data->>'withdrawal_password', ''));
+      v_fallback_username := trim(coalesce(
+        v_auth_user.raw_user_meta_data->>'username',
+        split_part(coalesce(v_auth_user.email, ''), '@', 1)
+      ));
+
+      if v_fallback_wp ~ '^[0-9]{6}$' and v_fallback_username <> '' and coalesce(v_auth_user.email, '') <> '' then
+        begin
+          insert into public.profiles (id, username, email, withdrawal_password, referral_code)
+          values (
+            v_auth_user.id,
+            v_fallback_username,
+            lower(trim(v_auth_user.email)),
+            v_fallback_wp,
+            public._derive_eg_code(v_auth_user.id::text)
+          )
+          on conflict (id) do nothing;
+        exception when others then
+          null;
+        end;
+      end if;
+
+      select id into v_referrer from public.profiles where id = v_auth_user.id;
+    end if;
+  end if;
 
   if v_referrer is not null then
     update public.profiles
@@ -1027,7 +1145,7 @@ begin
   from member_spend ms;
 
   return jsonb_build_object(
-    'code', coalesce(v_code, ''),
+    'code', coalesce(nullif(trim(v_code), ''), public._derive_eg_code(v_uid::text)),
     'members', v_members
   );
 end;

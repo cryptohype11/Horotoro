@@ -7,8 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  Eye,
-  EyeOff,
   Gem,
   Home,
   KeyRound,
@@ -80,9 +78,9 @@ interface UserProfileViewProps {
   onBankCardUpdated?: (card: BankCardInfo | null) => void;
   onPaymentSettingsUpdated?: (settings: PaymentSettings) => void;
   onRefreshRemotePortfolio?: () => Promise<void> | void;
-  onUpdateWithdrawalPassword: (
-    newWithdrawalPassword: string,
-    currentLoginPassword: string
+  onUpdateLoginPassword: (
+    currentLoginPassword: string,
+    newLoginPassword: string
   ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
   onSubPageChange?: (isOpen: boolean) => void;
   onLogout: () => void;
@@ -245,7 +243,7 @@ export function UserProfileView({
   onBankCardUpdated,
   onPaymentSettingsUpdated,
   onRefreshRemotePortfolio,
-  onUpdateWithdrawalPassword,
+  onUpdateLoginPassword,
   onSubPageChange,
   onLogout,
 }: UserProfileViewProps) {
@@ -316,10 +314,10 @@ export function UserProfileView({
   const onBankCardUpdatedRef = useRef(onBankCardUpdated);
   onBankCardUpdatedRef.current = onBankCardUpdated;
 
-  // Settings / Withdrawal password state
-  const [revealWithdrawal, setRevealWithdrawal] = useState(false);
+  // Settings / Login password state
   const [currentLoginPass, setCurrentLoginPass] = useState('');
-  const [newWithdrawalPass, setNewWithdrawalPass] = useState('');
+  const [newLoginPass, setNewLoginPass] = useState('');
+  const [confirmNewLoginPass, setConfirmNewLoginPass] = useState('');
   const [isUpdatingSecurity, setIsUpdatingSecurity] = useState(false);
   const [securityFeedback, setSecurityFeedback] = useState<{
     type: 'ok' | 'err';
@@ -788,39 +786,54 @@ export function UserProfileView({
       setSecurityFeedback({ type: 'err', text: 'বর্তমান লগইন পাসওয়ার্ড সঠিক নয়।' });
       return;
     }
-    if (!/^\d{6}$/.test(newWithdrawalPass.trim())) {
+    if (newLoginPass.length < 6) {
       setSecurityFeedback({
         type: 'err',
-        text: 'উত্তোলন পাসওয়ার্ড অবশ্যই ৬ ডিজিটের (শুধু সংখ্যা) হতে হবে।',
+        text: 'নতুন লগইন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।',
+      });
+      return;
+    }
+    if (newLoginPass === currentLoginPass) {
+      setSecurityFeedback({
+        type: 'err',
+        text: 'নতুন লগইন পাসওয়ার্ড বর্তমান পাসওয়ার্ড থেকে আলাদা হতে হবে।',
       });
       return;
     }
     if (
-      newWithdrawalPass.trim() === currentLoginPass.trim() ||
-      (account.password && newWithdrawalPass.trim() === account.password.trim())
+      account.withdrawalPassword &&
+      newLoginPass.trim() === account.withdrawalPassword.trim()
     ) {
       setSecurityFeedback({
         type: 'err',
-        text: 'উত্তোলন পাসওয়ার্ড এবং লগইন পাসওয়ার্ড একই হবে না।',
+        text: 'লগইন পাসওয়ার্ড এবং উত্তোলন পাসওয়ার্ড একই হবে না।',
+      });
+      return;
+    }
+    if (newLoginPass !== confirmNewLoginPass) {
+      setSecurityFeedback({
+        type: 'err',
+        text: 'নতুন লগইন পাসওয়ার্ড দুটি মিলছে না।',
       });
       return;
     }
 
     setIsUpdatingSecurity(true);
-    const result = await onUpdateWithdrawalPassword(newWithdrawalPass.trim(), currentLoginPass);
+    const result = await onUpdateLoginPassword(currentLoginPass, newLoginPass);
     setIsUpdatingSecurity(false);
 
     if (!result.ok) {
       setSecurityFeedback({
         type: 'err',
-        text: result.error ?? 'উত্তোলন পাসওয়ার্ড হালনাগাদ করা যায়নি।',
+        text: result.error ?? 'লগইন পাসওয়ার্ড পরিবর্তন করা যায়নি।',
       });
       return;
     }
 
     setCurrentLoginPass('');
-    setNewWithdrawalPass('');
-    setSecurityFeedback({ type: 'ok', text: 'উত্তোলন পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে।' });
+    setNewLoginPass('');
+    setConfirmNewLoginPass('');
+    setSecurityFeedback({ type: 'ok', text: 'লগইন পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে।' });
   };
 
   const handleAdminDecideDeposit = async (id: string, action: 'approve' | 'reject') => {
@@ -2139,12 +2152,12 @@ export function UserProfileView({
         </div>
       </CleanSheet>
 
-      {/* SHEET 7: Settings & Withdrawal Password */}
+      {/* PAGE 7: Settings & Login Password */}
       <CleanSheet
         open={activeSheet === 'settings'}
         onClose={() => setActiveSheet(null)}
         title="অ্যাকাউন্ট ও নিরাপত্তা"
-        subtitle="উত্তোলন পাসওয়ার্ড দেখুন বা হালনাগাদ করুন"
+        subtitle="নিরাপত্তার জন্য উত্তোলন পাসওয়ার্ড স্থায়ীভাবে গোপন ও লক রাখা হয়েছে। নিচের ফর্ম থেকে শুধুমাত্র লগইন পাসওয়ার্ড পরিবর্তন করতে পারবেন"
       >
         <div className="space-y-4">
           <div className="flex items-center justify-between rounded-xl bg-[#f4f8f5] px-4 py-3">
@@ -2153,17 +2166,12 @@ export function UserProfileView({
               <span>উত্তোলন পাসওয়ার্ড</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="font-mono text-sm font-bold text-[#142c1e]">
-                {revealWithdrawal ? account.withdrawalPassword : '••••••'}
+              <span className="font-mono text-sm font-bold tracking-widest text-[#142c1e]">
+                ••••••
               </span>
-              <button
-                type="button"
-                onClick={() => setRevealWithdrawal((v) => !v)}
-                aria-label={revealWithdrawal ? 'লুকান' : 'দেখুন'}
-                className="flex h-[34px] w-[34px] cursor-pointer items-center justify-center rounded-lg text-[#14945a] hover:bg-[#e5f3e9]"
-              >
-                {revealWithdrawal ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
+              <span className="rounded-full bg-[#e3f4ea] px-2.5 py-0.5 text-[11px] font-semibold text-[#0d7a47]">
+                স্থায়ীভাবে সুরক্ষিত
+              </span>
             </div>
           </div>
 
@@ -2172,41 +2180,56 @@ export function UserProfileView({
               <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#647f6e]" />
               <input
                 type="password"
+                autoComplete="current-password"
                 value={currentLoginPass}
                 onChange={(e) => {
                   setCurrentLoginPass(e.target.value);
                   if (securityFeedback) setSecurityFeedback(null);
                 }}
                 placeholder="বর্তমান লগইন পাসওয়ার্ড"
-                className="h-[46px] w-full rounded-xl bg-[#f4f8f5] pl-10 pr-4 text-sm text-[#142c1e] focus:bg-[#ecf5ee] focus:outline-none"
+                disabled={isUpdatingSecurity}
+                className="h-[46px] w-full rounded-xl bg-[#f4f8f5] pl-10 pr-4 text-sm text-[#142c1e] focus:bg-[#ecf5ee] focus:outline-none disabled:opacity-70"
               />
             </div>
 
             <div className="relative">
-              <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#647f6e]" />
+              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#647f6e]" />
               <input
                 type="password"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={6}
-                value={newWithdrawalPass}
+                autoComplete="new-password"
+                value={newLoginPass}
                 onChange={(e) => {
-                  const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 6);
-                  setNewWithdrawalPass(digitsOnly);
+                  const nextVal = e.target.value;
+                  setNewLoginPass(nextVal);
                   if (
-                    digitsOnly &&
-                    ((account.password && digitsOnly === account.password.trim()) ||
-                      (currentLoginPass && digitsOnly === currentLoginPass.trim()))
+                    account.withdrawalPassword &&
+                    nextVal.trim() === account.withdrawalPassword.trim()
                   ) {
                     setSecurityFeedback({
                       type: 'err',
-                      text: 'উত্তোলন পাসওয়ার্ড এবং লগইন পাসওয়ার্ড একই হবে না।',
+                      text: 'লগইন পাসওয়ার্ড এবং উত্তোলন পাসওয়ার্ড একই হবে না।',
                     });
                   } else if (securityFeedback) {
                     setSecurityFeedback(null);
                   }
                 }}
-                placeholder="নতুন উত্তোলন পাসওয়ার্ড (৬ ডিজিট)"
+                placeholder="নতুন লগইন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)"
+                disabled={isUpdatingSecurity}
+                className="h-[46px] w-full rounded-xl bg-[#f4f8f5] pl-10 pr-4 text-sm text-[#142c1e] focus:bg-[#ecf5ee] focus:outline-none disabled:opacity-70"
+              />
+            </div>
+
+            <div className="relative">
+              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#647f6e]" />
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={confirmNewLoginPass}
+                onChange={(e) => {
+                  setConfirmNewLoginPass(e.target.value);
+                  if (securityFeedback) setSecurityFeedback(null);
+                }}
+                placeholder="নতুন লগইন পাসওয়ার্ড নিশ্চিত করুন"
                 disabled={isUpdatingSecurity}
                 className="h-[46px] w-full rounded-xl bg-[#f4f8f5] pl-10 pr-4 text-sm text-[#142c1e] focus:bg-[#ecf5ee] focus:outline-none disabled:opacity-70"
               />
@@ -2227,7 +2250,7 @@ export function UserProfileView({
               disabled={isUpdatingSecurity}
               className="h-[46px] w-full cursor-pointer rounded-full bg-[#15945b] text-sm font-bold text-white hover:bg-[#117e4d] disabled:opacity-70"
             >
-              {isUpdatingSecurity ? 'হালনাগাদ হচ্ছে...' : 'পাসওয়ার্ড হালনাগাদ করুন'}
+              {isUpdatingSecurity ? 'হালনাগাদ হচ্ছে...' : 'লগইন পাসওয়ার্ড পরিবর্তন করুন'}
             </button>
           </form>
         </div>

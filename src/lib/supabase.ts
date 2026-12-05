@@ -97,6 +97,20 @@ export function deriveReferralCode(seed: string): string {
   return `EG${suffix}`;
 }
 
+export function normalizeInviteCodeInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const urlMatch = trimmed.match(/[?&](?:invite|ref)=([^&#\s]+)/i);
+  if (urlMatch?.[1]) {
+    try {
+      return decodeURIComponent(urlMatch[1]).trim().toUpperCase();
+    } catch {
+      return urlMatch[1].trim().toUpperCase();
+    }
+  }
+  return trimmed.toUpperCase();
+}
+
 function mapSupabaseAuthError(message: string): string {
   const lower = message.toLowerCase();
   if (lower.includes('invalid login credentials')) {
@@ -159,9 +173,10 @@ export async function checkEmailAvailable(email: string): Promise<boolean> {
 }
 
 export async function validateInviteCode(code: string): Promise<boolean> {
-  if (!supabase || !code.trim()) return true;
+  const normalized = normalizeInviteCodeInput(code);
+  if (!supabase || !normalized) return true;
   const { data, error } = await supabase.rpc('is_invite_code_valid', {
-    p_code: code.trim(),
+    p_code: normalized,
   });
   if (error) return true;
   return Boolean(data);
@@ -186,9 +201,17 @@ export async function fetchUserAccountFromSupabase(
     .maybeSingle();
 
   if (!error && data) {
-    if (!data.referred_by && fallbackMeta?.inviteCode) {
+    const resolvedReferralCode = data.referral_code?.trim() || deriveReferralCode(data.id);
+    if (!data.referral_code || !data.referral_code.trim()) {
+      await supabase
+        .from('profiles')
+        .update({ referral_code: resolvedReferralCode, updated_at: new Date().toISOString() })
+        .eq('id', data.id);
+    }
+    const cleanInvite = normalizeInviteCodeInput(fallbackMeta?.inviteCode ?? '');
+    if (!data.referred_by && cleanInvite) {
       await supabase.rpc('apply_referral_on_signup', {
-        p_invite_code: fallbackMeta.inviteCode,
+        p_invite_code: cleanInvite,
       });
     }
     return {
@@ -197,7 +220,7 @@ export async function fetchUserAccountFromSupabase(
       email: data.email,
       password: '',
       withdrawalPassword: data.withdrawal_password,
-      referralCode: data.referral_code || deriveReferralCode(data.id),
+      referralCode: resolvedReferralCode,
       isAdmin: Boolean(data.is_admin),
       createdAt: data.created_at,
     };
@@ -225,9 +248,10 @@ export async function fetchUserAccountFromSupabase(
         referral_code: derivedReferral,
       });
 
-      if (fallbackMeta.inviteCode) {
+      const cleanInvite = normalizeInviteCodeInput(fallbackMeta.inviteCode ?? '');
+      if (cleanInvite) {
         await supabase.rpc('apply_referral_on_signup', {
-          p_invite_code: fallbackMeta.inviteCode,
+          p_invite_code: cleanInvite,
         });
       }
     }
@@ -256,7 +280,7 @@ export async function signUpWithSupabase(params: {
 
   const trimmedUsername = params.username.trim();
   const trimmedEmail = params.email.trim().toLowerCase();
-  const trimmedInvite = (params.inviteCode ?? '').trim().toUpperCase();
+  const trimmedInvite = normalizeInviteCodeInput(params.inviteCode ?? '');
 
   const [usernameAvailable, emailAvailable, validInvite] = await Promise.all([
     checkUsernameAvailable(trimmedUsername),
@@ -416,13 +440,26 @@ export async function signInWithSupabase(params: {
   return { account };
 }
 
-export async function verifyAndUpdateWithdrawalPasswordInSupabase(params: {
-  userId: string;
+export async function verifyAndUpdateLoginPasswordInSupabase(params: {
   email: string;
   currentLoginPassword: string;
-  newWithdrawalPassword: string;
+  newLoginPassword: string;
+  withdrawalPassword?: string;
 }): Promise<{ ok: boolean; error?: string }> {
   if (!supabase) return { ok: false, error: 'সার্ভার সংযোগ পাওয়া যায়নি।' };
+
+  if (params.newLoginPassword.length < 6) {
+    return { ok: false, error: 'নতুন লগইন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' };
+  }
+  if (params.newLoginPassword === params.currentLoginPassword) {
+    return { ok: false, error: 'নতুন লগইন পাসওয়ার্ড বর্তমান পাসওয়ার্ড থেকে আলাদা হতে হবে।' };
+  }
+  if (
+    params.withdrawalPassword &&
+    params.newLoginPassword.trim() === params.withdrawalPassword.trim()
+  ) {
+    return { ok: false, error: 'লগইন পাসওয়ার্ড এবং উত্তোলন পাসওয়ার্ড একই হবে না।' };
+  }
 
   const { error: verifyError } = await supabase.auth.signInWithPassword({
     email: params.email,
@@ -433,20 +470,12 @@ export async function verifyAndUpdateWithdrawalPasswordInSupabase(params: {
     return { ok: false, error: 'বর্তমান লগইন পাসওয়ার্ড সঠিক নয়।' };
   }
 
-  const { error: updateError } = await supabase
-    .from('profiles')
-    .update({
-      withdrawal_password: params.newWithdrawalPassword,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', params.userId);
-
-  await supabase.auth.updateUser({
-    data: { withdrawal_password: params.newWithdrawalPassword },
+  const { error: updateError } = await supabase.auth.updateUser({
+    password: params.newLoginPassword,
   });
 
   if (updateError) {
-    return { ok: false, error: 'উত্তোলন পাসওয়ার্ড হালনাগাদ করা যায়নি।' };
+    return { ok: false, error: mapSupabaseAuthError(updateError.message) };
   }
 
   return { ok: true };

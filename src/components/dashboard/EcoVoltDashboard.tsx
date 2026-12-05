@@ -82,9 +82,9 @@ const MyBillView = lazy(() =>
 
 interface EcoVoltDashboardProps {
   account: UserAccount;
-  onUpdateWithdrawalPassword: (
-    newWithdrawalPassword: string,
-    currentLoginPassword: string
+  onUpdateLoginPassword: (
+    currentLoginPassword: string,
+    newLoginPassword: string
   ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
   onLogout: () => void;
 }
@@ -367,7 +367,7 @@ function ContainerPlanCard({ plan, onInvest, priority = false }: ContainerPlanCa
 
 export function EcoVoltDashboard({
   account,
-  onUpdateWithdrawalPassword,
+  onUpdateLoginPassword,
   onLogout,
 }: EcoVoltDashboardProps) {
   const [activeTab, setActiveTab] = useState<DashboardTab>('home');
@@ -1515,10 +1515,10 @@ export function EcoVoltDashboard({
                       setPortfolio(sanitized);
                     }
                   }}
-                  onUpdateWithdrawalPassword={async (pwd, currentLoginPass) => {
-                    const res = await onUpdateWithdrawalPassword(pwd, currentLoginPass);
+                  onUpdateLoginPassword={async (currentLoginPass, newLoginPass) => {
+                    const res = await onUpdateLoginPassword(currentLoginPass, newLoginPass);
                     if (res.ok) {
-                      showToast('উত্তোলন পাসওয়ার্ড হালনাগাদ হয়েছে।');
+                      showToast('লগইন পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে।');
                     }
                     return res;
                   }}
